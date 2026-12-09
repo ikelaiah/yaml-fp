@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v0.3.0 - Parser and Conformance (unreleased)
+
+- Added `YAML.Parser`: the streaming event API (`TYAMLParser`, `TYAMLEvent`) with `Next` and `Peek`, plus `YAMLEventToText` and `YAMLEventsToText` in the yaml-test-suite notation.
+- Parser rules beyond libyaml: bare documents after `...`, empty keys (`: a`, `[: a]`, `{: a}`), undefined aliases and tag handles rejected, duplicate `%YAML`/`%TAG` rejected, `%YAML` major version must be 1, no block collection on the `---` line, no content after `...` on the same line.
+- Added the yaml-test-suite runner (`data-2022-01-17`): 308/308 valid event cases and 94/94 error cases pass, with an empty `known-failures.txt`. CI fetches the pinned suite and runs it on Linux and Windows.
+- Scanner fixes found by the suite: tabs before block indicators and in quoted or block scalar indentation rejected; tabs after indentation spaces accepted; the end of input ends a block scalar's last line like a line break.
+- Replaced the scanner fuzz harness with `FuzzParser`, which also fuzzes the parser and every suite input (153,562 inputs in CI).
+- Added parser tests and new scanner checks (73 tests in total).
+
 ### v0.2.0 - Reader and Scanner (unreleased)
 
 - Added `YAML.Reader`: detects UTF-8, UTF-16LE/BE and UTF-32LE/BE (with or without a byte order mark), strips the BOM, and rejects invalid UTF-8, unpaired surrogates, truncated input, C0 control characters and U+FFFE/U+FFFF with line and column.

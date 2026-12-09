@@ -121,14 +121,31 @@ jobs:
             echo "::warning::heaptrc report not emitted by the Debug test build on $RUNNER_OS; leak gate skipped"
           fi
 
-      - name: Fuzz the scanner
+      - name: Fetch yaml-test-suite
+        shell: bash
+        run: bash scripts/fetch-yaml-test-suite.sh
+
+      - name: Run yaml-test-suite conformance
+        shell: bash
+        run: |
+          mkdir -p tests/conformance/lib
+          fpc -MObjFPC -Sh -Cr -Co -Ci -gl -Fusrc -FUtests/conformance/lib -FEtests/conformance tests/conformance/YAMLTestSuite.lpr
+          exe=./tests/conformance/YAMLTestSuite
+          if [ "$RUNNER_OS" = Windows ]; then exe=./tests/conformance/YAMLTestSuite.exe; fi
+          "$exe" tests/conformance/yaml-test-suite tests/conformance/known-failures.txt
+
+      - name: Fuzz the scanner and parser
         shell: bash
         run: |
           mkdir -p tests/fuzz/lib
-          fpc -MObjFPC -Sh -Cr -Co -Ci -gh -gl -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzScanner.lpr
-          exe=./tests/fuzz/FuzzScanner
-          if [ "$RUNNER_OS" = Windows ]; then exe=./tests/fuzz/FuzzScanner.exe; fi
-          "$exe"
+          fpc -MObjFPC -Sh -Cr -Co -Ci -gh -gl -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzParser.lpr
+          exe=./tests/fuzz/FuzzParser
+          if [ "$RUNNER_OS" = Windows ]; then exe=./tests/fuzz/FuzzParser.exe; fi
+          "$exe" tests/conformance/yaml-test-suite 2>&1 | tee fuzz.log
+          grep --quiet "no crashes" fuzz.log
+          if grep --quiet "unfreed memory blocks" fuzz.log; then
+            grep --quiet --extended-regexp "^0 unfreed memory blocks" fuzz.log
+          fi
 
       - name: Build release tests from scratch
         run: lazbuild --build-all --build-mode=Release tests/TestRunner.lpi

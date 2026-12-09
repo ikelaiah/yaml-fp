@@ -5,11 +5,11 @@
 [![Lazarus](https://img.shields.io/badge/Lazarus-4.8-orange.svg)](https://www.lazarus-ide.org/)
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-0.2.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.3.0-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
 
-> **Status: in development.** v0.2.0 adds the reader (encoding detection and validation) and the scanner (YAML text → tokens). Parsing into documents and emitting arrive in later milestones. See the [roadmap](docs/Roadmap.md).
+> **Status: in development.** v0.3.0 adds the parser: a streaming event API that passes every event and error case of the official yaml-test-suite. The document tree and emitting arrive in later milestones. See the [roadmap](docs/Roadmap.md).
 
 Goals for v1.0:
 
@@ -20,12 +20,39 @@ Goals for v1.0:
 
 ## Contents
 
+- [Event API](#event-api)
 - [Planned usage](#planned-usage)
 - [How it will work](#how-it-will-work)
 - [Error handling](#error-handling)
 - [Installation](#installation)
 - [Testing](#testing)
 - [Contributing](#contributing)
+
+## Event API
+
+Available now. Streams events without building a tree, so memory use does not grow with the document.
+
+```pascal
+uses
+  YAML.Parser;
+
+var
+  Parser: TYAMLParser;
+  Event: TYAMLEvent;
+begin
+  Parser := TYAMLParser.Create('name: yaml-fp' + LineEnding + 'tags: [fast, pure]');
+  try
+    repeat
+      Event := Parser.Next;
+      WriteLn(YAMLEventToText(Event));  // +STR, +DOC, +MAP, =VAL :name, ...
+    until Event.Kind = yevStreamEnd;
+  finally
+    Parser.Free;
+  end;
+end.
+```
+
+Each `TYAMLEvent` carries `Kind`, `Value`, `Style`, `Anchor`, resolved `Tag`, `Flow`, and `StartMark`/`EndMark` positions.
 
 ## Planned usage
 
@@ -75,7 +102,8 @@ flowchart LR
 | `YAML` | The only unit most programs need. Re-exports types and helpers | 0.1.0 |
 | `YAML.Types` | Positions, scalar styles, exceptions; node classes from M3 | 0.1.0 |
 | `YAML.Reader` | Bytes → validated UTF-8: BOM, UTF-16/32 detection, rejects malformed input | 0.2.0 |
-| `YAML.Scanner` | Text → tokens. Low level; the parser (M2) builds on it | 0.2.0 |
+| `YAML.Scanner` | Text → tokens. Low level; the parser builds on it | 0.2.0 |
+| `YAML.Parser` | Tokens → events: the streaming API. Resolves tags, checks aliases | 0.3.0 |
 
 Full design: [docs/Roadmap.md](docs/Roadmap.md).
 
@@ -104,9 +132,9 @@ Then either:
 
 | Suite | Result |
 | --- | --- |
-| Project tests, Debug build with `heaptrc` | 57/57, 0 unfreed blocks |
-| Scanner fuzzing (every prefix + random mutations, range checks on) | 54,441 inputs, no crashes |
-| yaml-test-suite | From milestone M2 |
+| Project tests, Debug build with `heaptrc` | 73/73, 0 unfreed blocks |
+| [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17`, event cases | 308/308 valid, 94/94 invalid rejected |
+| Scanner and parser fuzzing (every prefix + random mutations of the corpus and suite, range checks on) | 153,562 inputs, no crashes, 0 unfreed blocks |
 
 Build and run from the repository root (use `tests\TestRunner.exe` on Windows):
 
@@ -121,16 +149,18 @@ tests/TestRunner --all --format=plain
 Expected summary:
 
 ```text
-Number of run tests: 57
+Number of run tests: 73
 Number of errors:    0
 Number of failures:  0
 ```
 
-Fuzz the scanner (use `tests\fuzz\FuzzScanner.exe` on Windows):
+Run the yaml-test-suite: see [tests/conformance/README.md](tests/conformance/README.md).
+
+Fuzz the scanner and parser (use `tests\fuzz\FuzzParser.exe` on Windows; the suite argument is optional):
 
 ```bash
-fpc -MObjFPC -Sh -Cr -Co -Ci -gh -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzScanner.lpr
-tests/fuzz/FuzzScanner
+fpc -MObjFPC -Sh -Cr -Co -Ci -gh -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzParser.lpr
+tests/fuzz/FuzzParser tests/conformance/yaml-test-suite
 ```
 
 Coverage details: [docs/Test-Coverage-Overview.md](docs/Test-Coverage-Overview.md).

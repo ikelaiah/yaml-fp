@@ -77,6 +77,7 @@ type
         Possible: Boolean;
         Required: Boolean;
         TabIndented: Boolean;
+        AfterTab: Boolean;
         TokenNumber: Integer;
         Line: Integer;
         Column: Integer;
@@ -114,6 +115,8 @@ type
     FLeadingSpaces: Integer;
     FTokenAtLineStart: Boolean;
     FTokenTabIndented: Boolean;
+    FTabInSeparation: Boolean;
+    FTokenAfterTab: Boolean;
 
     { Characters }
     function Ch(AOffset: Integer = 0): Char; inline;
@@ -124,6 +127,7 @@ type
     procedure ReadBreak(var ABuffer: TYAMLTextBuffer);
     function AtDocumentIndicator: Boolean;
     function IsPlainSafe(AChar: Char): Boolean;
+    function LineIndent: Integer;
     procedure Error(const AReason: string);
     procedure ErrorAt(const AReason: string; const AMark: TYAMLMark);
 
@@ -200,6 +204,7 @@ implementation
 const
   MaxSimpleKeyLength = 1024;
   TabIndentMessage = 'tab characters must not be used for indentation';
+  TabSeparationMessage = 'a block collection must not start after a tab character';
 
 function IsBreak(AChar: Char): Boolean; inline;
 begin
@@ -380,6 +385,7 @@ begin
   FColumn := 0;
   FLineHasToken := False;
   FTabSeen := False;
+  FTabInSeparation := False;
 end;
 
 procedure TYAMLScanner.CopyChar(var ABuffer: TYAMLTextBuffer);
@@ -408,6 +414,16 @@ end;
 function TYAMLScanner.IsPlainSafe(AChar: Char): Boolean;
 begin
   Result := not IsBlankZ(AChar) and ((FFlowLevel = 0) or not IsFlowIndicator(AChar));
+end;
+
+{ Indentation of the current line for a token at its start: the spaces
+  before the first tab when a tab occurs in the leading whitespace. }
+function TYAMLScanner.LineIndent: Integer;
+begin
+  if FTabSeen then
+    Result := FLeadingSpaces
+  else
+    Result := FColumn;
 end;
 
 procedure TYAMLScanner.Error(const AReason: string);
@@ -512,6 +528,7 @@ begin
 
   FTokenAtLineStart := not FLineHasToken;
   FTokenTabIndented := FTokenAtLineStart and FTabSeen and (FFlowLevel = 0);
+  FTokenAfterTab := FTabInSeparation and not FTokenAtLineStart and (FFlowLevel = 0);
   FLineHasToken := True;
 
   C := Ch(0);
@@ -523,7 +540,7 @@ begin
 
   if FTokenTabIndented and (FLeadingSpaces <= FIndent) then
     Error(TabIndentMessage);
-  if (FFlowLevel > 0) and FTokenAtLineStart and (FColumn <= FIndent) then
+  if (FFlowLevel > 0) and FTokenAtLineStart and (LineIndent <= FIndent) then
     Error('flow content must be indented more than the enclosing block');
 
   if (FColumn = 0) and (C = '%') and not FInDocument then
@@ -654,6 +671,7 @@ begin
     Possible := True;
     Required := (FFlowLevel = 0) and (FIndent = FColumn);
     TabIndented := FTokenTabIndented;
+    AfterTab := FTokenAfterTab;
     TokenNumber := FTokensParsed + (FTail - FHead);
     Line := FLine;
     Column := FColumn;
@@ -694,14 +712,18 @@ end;
 
 procedure TYAMLScanner.ScanToNextToken;
 begin
+  FTabInSeparation := False;
   repeat
     while (Ch(0) = ' ') or (Ch(0) = #9) do
     begin
-      if (Ch(0) = #9) and not FLineHasToken and not FTabSeen then
-      begin
-        FTabSeen := True;
-        FLeadingSpaces := FColumn;
-      end;
+      if Ch(0) = #9 then
+        if FLineHasToken then
+          FTabInSeparation := True
+        else if not FTabSeen then
+        begin
+          FTabSeen := True;
+          FLeadingSpaces := FColumn;
+        end;
       Advance;
     end;
     if (Ch(0) = '#') and ((FPos = 1) or (FInput[FPos - 1] in [' ', #9, #10, #13])) then
@@ -815,6 +837,8 @@ begin
       Error('block sequence entries are not allowed in this context');
     if FTokenTabIndented then
       Error(TabIndentMessage);
+    if FTokenAfterTab then
+      Error(TabSeparationMessage);
     RollIndent(FColumn, -1, ytkBlockSequenceStart, Mark);
   end;
   RemoveSimpleKey;
@@ -834,6 +858,8 @@ begin
       Error('mapping keys are not allowed in this context');
     if FTokenTabIndented then
       Error(TabIndentMessage);
+    if FTokenAfterTab then
+      Error(TabSeparationMessage);
     RollIndent(FColumn, -1, ytkBlockMappingStart, Mark);
   end;
   RemoveSimpleKey;
@@ -853,6 +879,8 @@ begin
   begin
     if Key.TabIndented then
       ErrorAt(TabIndentMessage, Key.Mark);
+    if Key.AfterTab and (FFlowLevel = 0) then
+      ErrorAt(TabSeparationMessage, Key.Mark);
     InsertToken(Key.TokenNumber - FTokensParsed, NewToken(ytkKey, Key.Mark, Key.Mark));
     RollIndent(Key.Column, Key.TokenNumber, ytkBlockMappingStart, Key.Mark);
     FSimpleKeys[FFlowLevel].Possible := False;
@@ -1199,7 +1227,11 @@ begin
     while not IsBreakZ(Ch(0)) do
       CopyChar(Buffer);
     if Ch(0) = #0 then
+    begin
+      { The last line ends at the end of the input: treat it as ending with a break }
+      Leading.Add(#10);
       Break;
+    end;
     ReadBreak(Leading);
     ScanBlockScalarBreaks(Indent, False, MinIndent, Trailing);
   end;
@@ -1226,8 +1258,16 @@ begin
   repeat
     while (AAuto or (FColumn < AIndent)) and (Ch(0) = ' ') do
       Advance;
-    if not AAuto and (FColumn < AIndent) and (Ch(0) = #9) then
+    if (Ch(0) = #9) and ((AAuto and (FColumn < AMinIndent)) or (not AAuto and (FColumn < AIndent))) then
       Error('found a tab character where an indentation space is expected');
+    if (Ch(0) = #0) and (FColumn > 0) and not FLineHasToken then
+    begin
+      { A last line of spaces without a line break counts as an empty line }
+      if FColumn > EmptyMax then
+        EmptyMax := FColumn;
+      ABreaks.Add(#10);
+      Break;
+    end;
     if not IsBreak(Ch(0)) then
       Break;
     if FColumn > EmptyMax then
@@ -1258,7 +1298,8 @@ function TYAMLScanner.ScanFlowScalar(ASingle: Boolean): TYAMLToken;
 var
   StartMark: TYAMLMark;
   Buffer, Leading, Trailing, Spaces: TYAMLTextBuffer;
-  LeadingBlanks, AfterBreak: Boolean;
+  LeadingBlanks, AfterBreak, CountingSpaces: Boolean;
+  LineSpaces: Integer;
   Quote: Char;
 begin
   Buffer.Clear;
@@ -1272,6 +1313,8 @@ begin
     Quote := '"';
   Advance;  // opening quote
   AfterBreak := False;
+  CountingSpaces := False;
+  LineSpaces := 0;
 
   repeat
     if AtDocumentIndicator then
@@ -1281,7 +1324,8 @@ begin
         [StartMark.Line, StartMark.Column]));
     if AfterBreak then
     begin
-      if FColumn <= FIndent then
+      { Continuation lines are indented with spaces; tabs may follow }
+      if LineSpaces <= FIndent then
         Error('continuation lines of a quoted scalar must be indented more than the enclosing block');
       AfterBreak := False;
     end;
@@ -1304,6 +1348,8 @@ begin
         AdvanceBreak;
         LeadingBlanks := True;
         AfterBreak := True;
+        CountingSpaces := True;
+        LineSpaces := 0;
         Break;
       end
       else if not ASingle and (Ch(0) = '\') then
@@ -1317,6 +1363,11 @@ begin
     while IsBlank(Ch(0)) or IsBreak(Ch(0)) do
       if IsBlank(Ch(0)) then
       begin
+        if CountingSpaces then
+          if Ch(0) = ' ' then
+            Inc(LineSpaces)
+          else
+            CountingSpaces := False;
         if not LeadingBlanks then
           Spaces.Add(Ch(0));
         Advance;
@@ -1333,6 +1384,8 @@ begin
         else
           ReadBreak(Trailing);
         AfterBreak := True;
+        CountingSpaces := True;
+        LineSpaces := 0;
       end;
 
     { Line folding: one break becomes a space, more breaks become n-1 newlines }
@@ -1423,8 +1476,8 @@ function TYAMLScanner.ScanPlainScalar: TYAMLToken;
 var
   StartMark, EndMark: TYAMLMark;
   Buffer, Trailing, Spaces: TYAMLTextBuffer;
-  LeadingBlanks: Boolean;
-  Indent: Integer;
+  LeadingBlanks, CountingSpaces: Boolean;
+  Indent, LineSpaces, Effective: Integer;
 begin
   Buffer.Clear;
   Trailing.Clear;
@@ -1433,6 +1486,8 @@ begin
   EndMark := StartMark;
   Indent := FIndent + 1;
   LeadingBlanks := False;
+  CountingSpaces := False;
+  LineSpaces := 0;
 
   repeat
     if AtDocumentIndicator then
@@ -1473,8 +1528,16 @@ begin
     while IsBlank(Ch(0)) or IsBreak(Ch(0)) do
       if IsBlank(Ch(0)) then
       begin
-        if LeadingBlanks and (FColumn < Indent) and (Ch(0) = #9) then
-          Error('found a tab character that violates indentation');
+        if CountingSpaces then
+          if Ch(0) = ' ' then
+            Inc(LineSpaces)
+          else
+          begin
+            { A tab in the leading whitespace: indentation is the spaces before it }
+            CountingSpaces := False;
+            FTabSeen := True;
+            FLeadingSpaces := LineSpaces;
+          end;
         if not LeadingBlanks then
           Spaces.Add(Ch(0));
         Advance;
@@ -1489,9 +1552,15 @@ begin
         end
         else
           ReadBreak(Trailing);
+        CountingSpaces := True;
+        LineSpaces := 0;
       end;
 
-    if FColumn < Indent then
+    if LeadingBlanks then
+      Effective := LineIndent
+    else
+      Effective := FColumn;
+    if Effective < Indent then
       Break;
   until False;
 

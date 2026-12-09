@@ -77,7 +77,9 @@ for file in README.md docs/Test-Coverage-Overview.md \
   [[ -f "$file" ]] && check_counts "$file" < "$file"
 done
 # Older changelog entries legitimately cite older counts; check only the newest.
-tr -d '\r' < CHANGELOG.md | awk '/^### v/{n++} n==1' | check_counts "newest CHANGELOG entry"
+# Process substitution, not a pipe: a piped check_counts runs in a subshell
+# and its failures would be lost.
+check_counts "newest CHANGELOG entry" < <(tr -d '\r' < CHANGELOG.md | awk '/^### v/{n++} n==1')
 
 # Compiled output must never be tracked.
 tracked_artifacts=$(git ls-files | grep -E '\.(exe|o|ppu|a|dll|so|dylib|dbg|compiled|lps)$' || true)

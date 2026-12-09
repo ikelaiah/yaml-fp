@@ -102,7 +102,7 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 | --- | --- | --- | --- |
 | M0 | Repo scaffold: CI (Ubuntu, Windows, macOS), Lazarus package, FPCUnit runner, heaptrc leak gate, metadata script, issue/PR templates | Empty suite green on all OSes | Local gate passed; CI pending first push |
 | M1 | Reader + Scanner | Token tests for every production group in spec ch. 6–9 | Local gate passed (v0.2.0); CI pending first push |
-| M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Planned |
+| M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Local gate passed (v0.3.0): 308/308, 94/94; CI pending first push |
 | M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Planned |
 | M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Planned |
 | M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime` | Fuzz/limit tests; examples build in CI | Planned |
@@ -117,7 +117,7 @@ Post-1.0 (in order of value):
 ## Testing
 
 - **Project suite (FPCUnit):** small focused tests per layer; regression test for every bug.
-- **Conformance:** `tests/conformance/` pins yaml-test-suite `data-YYYY-MM-DD` tag; runners `YAMLTestEvents.lpr`, `YAMLTestJSON.lpr`; `run-conformance.sh/.ps1`; `known-failures.txt`.
+- **Conformance:** `tests/conformance/` pins yaml-test-suite `data-2022-01-17` (fetched by `scripts/fetch-yaml-test-suite.sh`); runner `YAMLTestSuite.lpr` (events and errors; JSON from M3); `known-failures.txt`.
 - **Round trip:** every valid suite case parse → emit → parse, events equal.
 - **Leaks:** Debug build with heaptrc, 0 unfreed blocks, enforced in CI.
 - **Robustness:** malformed and truncated inputs (every suite file cut at every byte) must raise, never crash or hang.

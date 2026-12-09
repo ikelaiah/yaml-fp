@@ -37,7 +37,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE."/>
-    <Version Minor="2"/>
+    <Version Minor="3"/>
     <Files>
       <Item>
         <Filename Value="..\..\src\YAML.pas"/>
@@ -54,6 +54,10 @@ SOFTWARE."/>
       <Item>
         <Filename Value="..\..\src\YAML.Scanner.pas"/>
         <UnitName Value="YAML.Scanner"/>
+      </Item>
+      <Item>
+        <Filename Value="..\..\src\YAML.Parser.pas"/>
+        <UnitName Value="YAML.Parser"/>
       </Item>
     </Files>
     <RequiredPkgs>

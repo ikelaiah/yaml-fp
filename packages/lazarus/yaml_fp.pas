@@ -8,7 +8,7 @@ unit yaml_fp;
 interface
 
 uses
-  YAML, YAML.Types, YAML.Reader, YAML.Scanner;
+  YAML, YAML.Types, YAML.Reader, YAML.Scanner, YAML.Parser;
 
 implementation
 

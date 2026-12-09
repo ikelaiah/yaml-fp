@@ -1,0 +1,2 @@
+# yaml-test-suite cases that may fail, one ID per line (e.g. 2JQS or DK95/01).
+# The runner fails when a listed case starts passing, so keep this list exact.

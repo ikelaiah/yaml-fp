@@ -321,6 +321,12 @@ begin
   AssertScanError('a:' + LF + #9'b: c', 2);
   AssertScanError('a:' + LF + #9'b', 2);
   AssertScanError(#9'- a', 1);
+  { yaml-test-suite DK95, Y79Y }
+  AssertScanError('foo: "bar' + LF + #9'baz"', 2);
+  AssertScanError('- [' + LF + #9'foo,' + LF + ' foo' + LF + ' ]', 2);
+  AssertScanError('-'#9'-', 1);
+  AssertScanError('?'#9'key:', 1);
+  AssertScanError('foo: |' + LF + #9 + LF + 'bar: 1', 2);
 end;
 
 procedure TYAMLScannerTestCase.Test25_TabAsSeparator;
@@ -329,6 +335,10 @@ begin
   AssertTokens('-'#9'a', 'BSEQ - PLAIN(a) BEND');
   AssertTokens(#9'[a]', '[ PLAIN(a) ]');
   AssertTokens('a: b'#9'# comment', 'BMAP ? PLAIN(a) : PLAIN(b) BEND');
+  { A line holding only a tab is blank; tabs may follow indentation spaces }
+  AssertTokens('foo: 1' + LF + #9 + LF + 'bar: 2', 'BMAP ? PLAIN(foo) : PLAIN(1) ? PLAIN(bar) : PLAIN(2) BEND');
+  AssertTokens('foo: "bar' + LF + '  '#9'baz"', 'BMAP ? PLAIN(foo) : DQ(bar baz) BEND');
+  AssertTokens('- foo:'#9' bar', 'BSEQ - BMAP ? PLAIN(foo) : PLAIN(bar) BEND BEND');
 end;
 
 procedure TYAMLScannerTestCase.Test26_CommentSeparation;
@@ -503,7 +513,9 @@ procedure TYAMLScannerTestCase.Test52_Chomping;
 begin
   AssertTokens('a: |-' + LF + '  x' + LF + LF + 'b: |+' + LF + '  y' + LF + LF + 'c: |' + LF + '  z' + LF + LF,
     'BMAP ? PLAIN(a) : LIT(x) ? PLAIN(b) : LIT(y\n\n) ? PLAIN(c) : LIT(z\n) BEND');
-  AssertTokens('a: |' + LF + '  no final break', 'BMAP ? PLAIN(a) : LIT(no final break) BEND');
+  { The end of the input ends the last line like a line break (yaml-test-suite L24T) }
+  AssertTokens('a: |' + LF + '  no final break', 'BMAP ? PLAIN(a) : LIT(no final break\n) BEND');
+  AssertTokens('a: |-' + LF + '  no final break', 'BMAP ? PLAIN(a) : LIT(no final break) BEND');
 end;
 
 procedure TYAMLScannerTestCase.Test53_IndentationIndicator;
