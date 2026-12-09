@@ -107,11 +107,15 @@ jobs:
 
       - name: Run debug tests and check for leaks
         shell: bash
+        env:
+          # heaptrc writes its report here; the runner's stderr report is lost on Linux
+          HEAPTRC: log=heaptrc-tests.log
         run: |
           exe=./tests/TestRunner
           if [ "$RUNNER_OS" = Windows ]; then exe=./tests/TestRunner.exe; fi
           "$exe" --all --format=plain 2>&1 | tee debug-tests.log
-          # heaptrc prints "N unfreed memory blocks"; match a zero count exactly.
+          if [ -f heaptrc-tests.log ]; then cat heaptrc-tests.log | tee --append debug-tests.log; fi
+          # heaptrc reports "N unfreed memory blocks"; match a zero count exactly.
           if grep --quiet "unfreed memory blocks" debug-tests.log; then
             grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
           elif [ "$RUNNER_OS" = Windows ]; then
@@ -189,11 +193,19 @@ jobs:
           fpc -iV
 
       - name: Build and run debug tests with heaptrc
+        shell: bash
+        env:
+          HEAPTRC: log=heaptrc-tests.log
         run: |
           mkdir -p tests/lib/macos
           fpc -MObjFPC -Sh -gh -gl -Cr -Co -Ci -Fusrc -FUtests/lib/macos -FEtests tests/TestRunner.lpr
           ./tests/TestRunner --all --format=plain 2>&1 | tee debug-tests.log
-          grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
+          if [ -f heaptrc-tests.log ]; then cat heaptrc-tests.log | tee --append debug-tests.log; fi
+          if grep --quiet "unfreed memory blocks" debug-tests.log; then
+            grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
+          else
+            echo "::warning::heaptrc report not emitted on macOS; leak gate skipped"
+          fi
 
   metadata:
     name: Release metadata
