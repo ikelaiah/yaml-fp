@@ -1,0 +1,225 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Lazarus 4.8 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Lazarus 4.8 and FPC 3.2.2 (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          base_url="https://downloads.sourceforge.net/project/lazarus/Lazarus%20Linux%20amd64%20DEB/Lazarus%204.8"
+          curl --fail --location --silent --show-error "$base_url/fpc-laz_3.2.2-210709_amd64.deb" \
+            --output "$RUNNER_TEMP/fpc-laz.deb"
+          curl --fail --location --silent --show-error "$base_url/fpc-src_3.2.2-210709_amd64.deb" \
+            --output "$RUNNER_TEMP/fpc-src.deb"
+          curl --fail --location --silent --show-error "$base_url/lazarus-project_4.8.0-0_amd64.deb" \
+            --output "$RUNNER_TEMP/lazarus-project.deb"
+          echo "92000f2b831184e153aab0c910f8ae9240450e5c6d76dc189cf53116ee501d83  $RUNNER_TEMP/fpc-laz.deb" | sha256sum --check
+          echo "8c9e145d8056754a9ca39ce3e52e982b8e4816124984c5f542f2a874e721ad53  $RUNNER_TEMP/fpc-src.deb" | sha256sum --check
+          echo "401742cefb01ad99a628188034bf728fb5360d641ed2be5f91fb0ee183a301cd  $RUNNER_TEMP/lazarus-project.deb" | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install --yes \
+            "$RUNNER_TEMP/fpc-laz.deb" \
+            "$RUNNER_TEMP/fpc-src.deb" \
+            "$RUNNER_TEMP/lazarus-project.deb"
+
+      - name: Install Lazarus 4.8 and FPC 3.2.2 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'lazarus-4.8-fpc-3.2.2-win64.exe'
+          $downloadUri = 'https://download.lazarus-ide.org/Lazarus%20Windows%2064%20bits/Lazarus%204.8/lazarus-4.8-fpc-3.2.2-win64.exe'
+          Invoke-WebRequest -Uri $downloadUri -OutFile $installer
+
+          $header = @(Get-Content -LiteralPath $installer -AsByteStream -TotalCount 2)
+          if ($header.Count -ne 2 -or $header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
+            throw 'Lazarus download is not a Windows executable'
+          }
+
+          $actualHash = (Get-FileHash -Algorithm SHA256 $installer).Hash
+          $expectedHash = 'ED25EE171D55E23CF14E0633159FDD2325EFBA56E186F8AB817AD3BF97D267D7'
+          if ($actualHash -ne $expectedHash) {
+            throw "Unexpected Lazarus installer hash: $actualHash"
+          }
+          $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/DIR=C:\lazarus'
+          )
+          if ($process.ExitCode -ne 0) {
+            throw "Lazarus installer exited with code $($process.ExitCode)"
+          }
+          'C:\lazarus' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          'C:\lazarus\fpc\3.2.2\bin\x86_64-win64' |
+            Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Verify toolchain (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          test "$(lazbuild --version)" = "4.8"
+          test "$(fpc -iV)" = "3.2.2"
+
+      - name: Verify toolchain (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((lazbuild --version).Trim() -ne '4.8') {
+            throw 'Expected Lazarus 4.8'
+          }
+          if ((fpc -iV).Trim() -ne '3.2.2') {
+            throw 'Expected FPC 3.2.2'
+          }
+
+      - name: Build Lazarus package
+        run: lazbuild --build-all packages/lazarus/yaml_fp.lpk
+
+      - name: Build debug tests from scratch
+        run: lazbuild --build-all --build-mode=Debug tests/TestRunner.lpi
+
+      - name: Run debug tests and check for leaks
+        shell: bash
+        run: |
+          exe=./tests/TestRunner
+          if [ "$RUNNER_OS" = Windows ]; then exe=./tests/TestRunner.exe; fi
+          "$exe" --all --format=plain 2>&1 | tee debug-tests.log
+          # heaptrc prints "N unfreed memory blocks"; match a zero count exactly.
+          if grep --quiet "unfreed memory blocks" debug-tests.log; then
+            grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
+          elif [ "$RUNNER_OS" = Windows ]; then
+            echo "::error::heaptrc report missing from the Debug test run"
+            exit 1
+          else
+            echo "::warning::heaptrc report not emitted by the Debug test build on $RUNNER_OS; leak gate skipped"
+          fi
+
+      - name: Build release tests from scratch
+        run: lazbuild --build-all --build-mode=Release tests/TestRunner.lpi
+
+      - name: Run release tests (Linux)
+        if: runner.os == 'Linux'
+        run: ./tests/TestRunner --all --format=plain
+
+      - name: Run release tests (Windows)
+        if: runner.os == 'Windows'
+        run: .\tests\TestRunner.exe --all --format=plain
+
+      - name: Build examples from scratch
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for project in examples/*/*.lpi; do
+            echo "::group::$project"
+            lazbuild --build-all --build-mode=Release "$project"
+            echo "::endgroup::"
+          done
+
+  build-and-test-macos:
+    name: FPC 3.2.2 / macos-latest (experimental)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    # Not yet a required gate: promote once it has passed on a few pushes.
+    continue-on-error: true
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install FPC
+        run: |
+          brew install fpc
+          fpc -iV
+
+      - name: Build and run debug tests with heaptrc
+        run: |
+          mkdir -p tests/lib/macos
+          fpc -MObjFPC -Sh -gh -gl -Cr -Co -Ci -Fusrc -FUtests/lib/macos -FEtests tests/TestRunner.lpr
+          ./tests/TestRunner --all --format=plain 2>&1 | tee debug-tests.log
+          grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
+
+  metadata:
+    name: Release metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check version, test-count and artifact consistency
+        run: bash scripts/check-release-metadata.sh
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-and-test
+      - metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Require the tagged commit to be on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: Verify tag matches package metadata
+        run: bash scripts/check-release-metadata.sh "$GITHUB_REF_NAME"
+
+      - name: Create release from the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          # Pre-release tags (v1.1.0-rc1) share the notes of their final version.
+          notes="docs/Release-Notes-${GITHUB_REF_NAME%%-*}.md"
+          test -f "$notes"
+          # --title sets the release title, so drop the file's leading
+          # "# ..." heading and the blank lines after it from the body.
+          body="$RUNNER_TEMP/release-body.md"
+          awk 'NR == 1 && /^# / { skip = 1; next }
+               skip && /^[[:space:]]*$/ { next }
+               { skip = 0; print }' "$notes" > "$body"
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "yaml-fp ${GITHUB_REF_NAME}" \
+            --notes-file "$body" \
+            ${prerelease[@]+"${prerelease[@]}"}
