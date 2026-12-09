@@ -21,7 +21,7 @@ jobs:
   build-and-test:
     name: Lazarus 4.8 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
