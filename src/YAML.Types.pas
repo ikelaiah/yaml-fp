@@ -29,7 +29,8 @@ type
     yssSingleQuoted,  // 'value'
     yssDoubleQuoted,  // "value"
     yssLiteral,       // |
-    yssFolded         // >
+    yssFolded,        // >
+    yssAny            // the emitter picks: plain if safe, quoted if needed, | for multi-line
   );
 
   { Which rules turn untagged plain scalars into null, booleans and numbers }
@@ -62,6 +63,24 @@ type
     AllowDuplicateKeys: Boolean;
   end;
 
+  { Options for writing YAML. Start from DefaultYAMLEmitOptions. }
+  TYAMLEmitOptions = record
+    { Spaces per nesting level, 2 to 9; default 2 }
+    Indent: Integer;
+    { Long plain and quoted scalars are folded at spaces past this column;
+      default 80, 0 means never fold }
+    LineWidth: Integer;
+    { Indent a sequence under a mapping key ('key:' then '  - item');
+      default True. False gives '- item' at the key's column }
+    IndentSequences: Boolean;
+    { Keep each node's scalar style and flow/block style; default True.
+      False writes block collections and the plainest scalar style that fits }
+    PreserveStyle: Boolean;
+    { The schema readers will use: plain scalars it would read as another type
+      are quoted; default ysCore }
+    Schema: TYAMLSchema;
+  end;
+
   { Growable UTF-8 text buffer used by the reader and scanner.
     Call Clear before first use. Never copy a buffer: pass it by var. }
   TYAMLTextBuffer = record
@@ -80,6 +99,8 @@ type
     procedure AddBytes(const ASource: string; AStart, ACount: SizeInt);
     { Appends a Unicode code point encoded as UTF-8 }
     procedure AddCodePoint(ACodePoint: Cardinal);
+    { Drops everything after the first ALength bytes }
+    procedure Truncate(ALength: SizeInt);
     { True when nothing has been added since Clear }
     function IsEmpty: Boolean; inline;
     { The buffer contents }
@@ -240,7 +261,7 @@ type
       @param AScalarKind What the text holds
       @param AStyle How to write it }
     constructor Create(const AValue: string; AScalarKind: TYAMLScalarKind = yskString;
-      AStyle: TYAMLScalarStyle = yssPlain);
+      AStyle: TYAMLScalarStyle = yssAny);
     function ResolvedTag: string; override;
     function IsNull: Boolean; override;
     { The text as parsed, e.g. '0x1F', '~', 'hello' }
@@ -498,6 +519,10 @@ function YAMLMark(ALine, AColumn: Integer; AOffset: SizeInt = 0): TYAMLMark;
   @returns The options record }
 function DefaultYAMLParseOptions: TYAMLParseOptions;
 
+{ The default emit options: indent 2, line width 80, indented sequences, styles preserved
+  @returns The options record }
+function DefaultYAMLEmitOptions: TYAMLEmitOptions;
+
 { Formats a lookup path for messages, e.g. 'servers[0].port'
   @param APath Keys and indexes as passed to FindPath
   @returns The path text }
@@ -574,6 +599,12 @@ begin
   end;
 end;
 
+procedure TYAMLTextBuffer.Truncate(ALength: SizeInt);
+begin
+  if (ALength >= 0) and (ALength < FLength) then
+    FLength := ALength;
+end;
+
 function TYAMLTextBuffer.IsEmpty: Boolean;
 begin
   Result := FLength = 0;
@@ -599,6 +630,16 @@ begin
   Result.Schema := ysCore;
   Result.MaxDepth := YAMLDefaultMaxDepth;
   Result.AllowDuplicateKeys := False;
+end;
+
+function DefaultYAMLEmitOptions: TYAMLEmitOptions;
+begin
+  Result := Default(TYAMLEmitOptions);
+  Result.Indent := 2;
+  Result.LineWidth := 80;
+  Result.IndentSequences := True;
+  Result.PreserveStyle := True;
+  Result.Schema := ysCore;
 end;
 
 { Reads a path step as an index; False when the step is not an integer }

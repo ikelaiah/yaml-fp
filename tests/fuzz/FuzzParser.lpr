@@ -3,8 +3,9 @@ program FuzzParser;
 { Feeds every prefix of a small corpus, plus random mutations, to the scanner,
   parser and composer, then calls every accessor on the resulting nodes. Each
   input must parse or raise EYAMLParserException: no other exception, no
-  runaway token or event stream. Build with range and overflow checks and
-  heaptrc.
+  runaway token or event stream. Every input that parses is written back by
+  the emitter, from its events and from its node tree, and must re-read to the
+  same events. Build with range and overflow checks and heaptrc.
 
   Usage: FuzzParser [suite-dir]
   With a yaml-test-suite checkout, every prefix of every in.yaml and random
@@ -14,7 +15,8 @@ program FuzzParser;
 {$R+}{$Q+}
 
 uses
-  SysUtils, Classes, YAML.Types, YAML.Scanner, YAML.Parser, YAML.Composer;
+  SysUtils, Classes, YAML.Types, YAML.Scanner, YAML.Parser, YAML.Composer, YAML.Emitter,
+  YAML.Serializer;
 
 const
   Corpus: array[0..19] of string = (
@@ -153,12 +155,61 @@ begin
   end;
 end;
 
+function Visible(const AText: string): string;
+begin
+  Result := StringReplace(StringReplace(AText, #10, '\n', [rfReplaceAll]), #9, '\t', [rfReplaceAll]);
+end;
+
+{ Writes the input back three ways: from its events and from its node tree (both
+  must re-read to the same events), and normalized (must still read) }
+procedure Emit(const AInput: string);
+var
+  Expected, Text: string;
+  Options: TYAMLEmitOptions;
+  Stream: TYAMLStream;
+begin
+  try
+    Expected := YAMLEventsToText(AInput);
+  except
+    on E: EYAMLParserException do
+      Exit;
+  end;
+  try
+    Text := EmitYAMLEvents(ParseYAMLEvents(AInput));
+    if YAMLEventsToText(Text) <> Expected then
+      raise Exception.Create('events changed by the event round trip; output: ' + Visible(Text));
+
+    try
+      Stream := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
+    except
+      on E: EYAMLParserException do
+        Exit;  // e.g. duplicate keys: no tree to write
+    end;
+    try
+      Text := SerializeYAMLStream(Stream, DefaultYAMLEmitOptions);
+    finally
+      Stream.Free;
+    end;
+    if YAMLEventsToText(Text) <> Expected then
+      raise Exception.Create('events changed by the node tree round trip; output: ' + Visible(Text));
+
+    Options := DefaultYAMLEmitOptions;
+    Options.PreserveStyle := False;
+    Text := EmitYAMLEvents(ParseYAMLEvents(AInput), Options);
+    ComposeYAMLAll(Text, DefaultYAMLParseOptions).Free;
+  except
+    on E: Exception do
+      Crash('emitter', E, AInput);
+  end;
+end;
+
 procedure Run(const AInput: string);
 begin
   Inc(Runs);
   Scan(AInput);
   Parse(AInput);
   Compose(AInput);
+  Emit(AInput);
 end;
 
 function Mutate(const AInput: string): string;

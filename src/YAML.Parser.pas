@@ -65,6 +65,9 @@ type
     TagDirectives: TYAMLTagDirectives;
   end;
 
+  { A list of events, e.g. a whole stream }
+  TYAMLEventArray = array of TYAMLEvent;
+
   { Produces events on demand from YAML input }
   TYAMLParser = class
   private
@@ -134,6 +137,12 @@ type
     function Peek: TYAMLEvent;
   end;
 
+{ Parses YAML input into the complete list of its events
+  @param AInput The raw input
+  @returns STREAM-START, the documents' events, STREAM-END
+  @raises EYAMLParserException on invalid YAML }
+function ParseYAMLEvents(const AInput: RawByteString): TYAMLEventArray;
+
 { Formats an event in the yaml-test-suite notation, e.g. '=VAL &a <tag:yaml.org,2002:str> :text'
   @param AEvent The event
   @returns One line of text, without a line break }
@@ -179,9 +188,30 @@ begin
     Result := Result + ' <' + AEvent.Tag + '>';
 end;
 
+function ParseYAMLEvents(const AInput: RawByteString): TYAMLEventArray;
+var
+  Parser: TYAMLParser;
+  Count: Integer;
+begin
+  Result := nil;
+  Count := 0;
+  Parser := TYAMLParser.Create(AInput);
+  try
+    repeat
+      if Count = Length(Result) then
+        SetLength(Result, 2 * Count + 16);
+      Result[Count] := Parser.Next;
+      Inc(Count);
+    until Result[Count - 1].Kind = yevStreamEnd;
+  finally
+    Parser.Free;
+  end;
+  SetLength(Result, Count);
+end;
+
 function YAMLEventToText(const AEvent: TYAMLEvent): string;
 const
-  StyleChars: array[TYAMLScalarStyle] of Char = (':', '''', '"', '|', '>');
+  StyleChars: array[TYAMLScalarStyle] of Char = (':', '''', '"', '|', '>', ':');
 begin
   Result := '';
   case AEvent.Kind of

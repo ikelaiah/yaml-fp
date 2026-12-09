@@ -104,8 +104,8 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 | M1 | Reader + Scanner | Token tests for every production group in spec ch. 6–9 | Local gate passed (v0.2.0); CI pending first push |
 | M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Local gate passed (v0.3.0): 308/308, 94/94; CI pending first push |
 | M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Local gate passed (v0.4.0): 279/279 JSON, 0 leaks; CI pending first push |
-| M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Planned |
-| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place; v0.4.0 parses about 2–5 MB/s) | Fuzz/limit tests; examples build in CI; benchmark in README | Planned |
+| M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Local gate passed (v0.5.0): 308/308 event-equal from events and trees, 295/295 reference files; CI pending first push |
+| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place; v0.4.0 parses about 2–5 MB/s); emitter streaming (it holds one document's events) | Fuzz/limit tests; examples build in CI; benchmark in README | Planned |
 | M6 | Docs and v1.0.0 release | Release checklist passes | Planned |
 
 Post-1.0 (in order of value):
@@ -117,7 +117,7 @@ Post-1.0 (in order of value):
 ## Testing
 
 - **Project suite (FPCUnit):** small focused tests per layer; regression test for every bug.
-- **Conformance:** `tests/conformance/` pins yaml-test-suite `data-2022-01-17` (fetched by `scripts/fetch-yaml-test-suite.sh`); runner `YAMLTestSuite.lpr` (events, errors, composition and `in.json`); `known-failures.txt`.
+- **Conformance:** `tests/conformance/` pins yaml-test-suite `data-2022-01-17` (fetched by `scripts/fetch-yaml-test-suite.sh`); runner `YAMLTestSuite.lpr` (events, errors, composition, `in.json`, round trips, reference outputs); `known-failures.txt`.
 - **Round trip:** every valid suite case parse → emit → parse, events equal.
 - **Leaks:** Debug build with heaptrc, 0 unfreed blocks, enforced in CI.
 - **Robustness:** malformed and truncated inputs (every suite file cut at every byte) must raise, never crash or hang.

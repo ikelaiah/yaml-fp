@@ -9,7 +9,7 @@ interface
 
 uses
   YAML, YAML.Types, YAML.Reader, YAML.Scanner, YAML.Parser, YAML.Composer, 
-  YAML.Resolver;
+  YAML.Resolver, YAML.Emitter, YAML.Serializer;
 
 implementation
 

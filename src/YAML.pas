@@ -1,17 +1,18 @@
 { YAML.pas
   The one unit most programs need: `uses YAML;`
 
-  Status: milestone M3 (reader, scanner, parser, composer, resolver).
-  Emitting is not implemented yet; see docs/Roadmap.md. For the streaming
-  event API, add `uses YAML.Parser`.
+  Status: milestone M4 (reading and writing). See docs/Roadmap.md.
+  For the streaming event API, add `uses YAML.Parser, YAML.Emitter`.
 
   Follows the YAML 1.2.2 specification. Unit layout:
-    YAML.Types     positions, styles, exceptions, options, node tree
-    YAML.Reader    bytes -> validated UTF-8 (BOM, UTF-16/32 detection)
-    YAML.Scanner   text -> tokens
-    YAML.Parser    tokens -> events (streaming API)
-    YAML.Composer  events -> documents
-    YAML.Resolver  scalar text -> null, boolean, integer, float or string
+    YAML.Types       positions, styles, exceptions, options, node tree
+    YAML.Reader      bytes -> validated UTF-8 (BOM, UTF-16/32 detection)
+    YAML.Scanner     text -> tokens
+    YAML.Parser      tokens -> events (streaming API)
+    YAML.Composer    events -> documents
+    YAML.Resolver    scalar text -> null, boolean, integer, float or string
+    YAML.Serializer  documents -> events
+    YAML.Emitter     events -> text
 }
 unit YAML;
 
@@ -24,7 +25,7 @@ uses
 
 const
   { yaml-fp release, kept in step with packages/lazarus/yaml_fp.lpk }
-  YAMLFPVersion = '0.4.0';
+  YAMLFPVersion = '0.5.0';
   { The YAML specification version yaml-fp follows }
   YAMLSpecVersion = '1.2.2';
 
@@ -36,6 +37,7 @@ type
   TYAMLNodeKind = YAML.Types.TYAMLNodeKind;
   TYAMLScalarKind = YAML.Types.TYAMLScalarKind;
   TYAMLParseOptions = YAML.Types.TYAMLParseOptions;
+  TYAMLEmitOptions = YAML.Types.TYAMLEmitOptions;
   TYAMLTagDirective = YAML.Types.TYAMLTagDirective;
   TYAMLTagDirectives = YAML.Types.TYAMLTagDirectives;
   TYAMLNode = YAML.Types.TYAMLNode;
@@ -59,6 +61,7 @@ const
   yssDoubleQuoted = YAML.Types.yssDoubleQuoted;
   yssLiteral = YAML.Types.yssLiteral;
   yssFolded = YAML.Types.yssFolded;
+  yssAny = YAML.Types.yssAny;
   ysCore = YAML.Types.ysCore;
   ysJSON = YAML.Types.ysJSON;
   ysFailsafe = YAML.Types.ysFailsafe;
@@ -131,10 +134,47 @@ function ParseYAMLAllFromFile(const AFileName: string; const AOptions: TYAMLPars
 function ParseYAMLAllFromStream(AStream: TStream): TYAMLStream; overload;
 function ParseYAMLAllFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLStream; overload;
 
+{ The default emit options: indent 2, line width 80, indented sequences, styles preserved, Core schema
+  @returns The options record }
+function DefaultYAMLEmitOptions: TYAMLEmitOptions;
+
+{ Writes a document as YAML text
+  @param ADocument The document
+  @returns UTF-8 YAML text, ending with a line break
+  @raises EYAMLEmitterException if the tree cannot be written as YAML (invalid UTF-8,
+    an alias to a node not written before it, an invalid anchor name) }
+function SerializeYAML(ADocument: TYAMLDocument): string; overload;
+function SerializeYAML(ADocument: TYAMLDocument; const AOptions: TYAMLEmitOptions): string; overload;
+
+{ Writes a node as a one-document YAML text
+  @param ANode The node; the caller keeps ownership }
+function SerializeYAML(ANode: TYAMLNode): string; overload;
+function SerializeYAML(ANode: TYAMLNode; const AOptions: TYAMLEmitOptions): string; overload;
+
+{ Writes every document of a stream, separated by '---' }
+function SerializeYAML(AStream: TYAMLStream): string; overload;
+function SerializeYAML(AStream: TYAMLStream; const AOptions: TYAMLEmitOptions): string; overload;
+
+{ Writes a document to a file as UTF-8, replacing the file
+  @returns False if the file cannot be written
+  @raises EYAMLEmitterException if the tree cannot be written as YAML }
+function SerializeYAMLToFile(ADocument: TYAMLDocument; const AFileName: string): Boolean; overload;
+function SerializeYAMLToFile(ADocument: TYAMLDocument; const AFileName: string;
+  const AOptions: TYAMLEmitOptions): Boolean; overload;
+function SerializeYAMLToFile(AStream: TYAMLStream; const AFileName: string): Boolean; overload;
+function SerializeYAMLToFile(AStream: TYAMLStream; const AFileName: string;
+  const AOptions: TYAMLEmitOptions): Boolean; overload;
+
+{ Writes a document to a stream as UTF-8, from the stream's current position
+  @raises EYAMLEmitterException if the tree cannot be written as YAML }
+procedure SerializeYAMLToStream(ADocument: TYAMLDocument; AStream: TStream); overload;
+procedure SerializeYAMLToStream(ADocument: TYAMLDocument; AStream: TStream;
+  const AOptions: TYAMLEmitOptions); overload;
+
 implementation
 
 uses
-  SysUtils, YAML.Composer;
+  SysUtils, YAML.Composer, YAML.Serializer;
 
 function ReadAll(AStream: TStream): RawByteString;
 var
@@ -223,6 +263,97 @@ end;
 function ParseYAMLAllFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLStream;
 begin
   Result := ComposeYAMLAll(ReadAll(AStream), AOptions);
+end;
+
+{ Writing }
+
+function DefaultYAMLEmitOptions: TYAMLEmitOptions;
+begin
+  Result := YAML.Types.DefaultYAMLEmitOptions;
+end;
+
+function SerializeYAML(ADocument: TYAMLDocument): string;
+begin
+  Result := SerializeYAMLDocument(ADocument, DefaultYAMLEmitOptions);
+end;
+
+function SerializeYAML(ADocument: TYAMLDocument; const AOptions: TYAMLEmitOptions): string;
+begin
+  Result := SerializeYAMLDocument(ADocument, AOptions);
+end;
+
+function SerializeYAML(ANode: TYAMLNode): string;
+begin
+  Result := SerializeYAMLNode(ANode, DefaultYAMLEmitOptions);
+end;
+
+function SerializeYAML(ANode: TYAMLNode; const AOptions: TYAMLEmitOptions): string;
+begin
+  Result := SerializeYAMLNode(ANode, AOptions);
+end;
+
+function SerializeYAML(AStream: TYAMLStream): string;
+begin
+  Result := SerializeYAMLStream(AStream, DefaultYAMLEmitOptions);
+end;
+
+function SerializeYAML(AStream: TYAMLStream; const AOptions: TYAMLEmitOptions): string;
+begin
+  Result := SerializeYAMLStream(AStream, AOptions);
+end;
+
+{ Writes the text, replacing the file; False if the file cannot be written }
+function WriteFile(const AText, AFileName: string): Boolean;
+var
+  Stream: TFileStream;
+begin
+  try
+    Stream := TFileStream.Create(AFileName, fmCreate);
+    try
+      WriteYAMLText(AText, Stream);
+    finally
+      Stream.Free;
+    end;
+    Result := True;
+  except
+    on EStreamError do
+      Result := False;
+    on EInOutError do
+      Result := False;
+  end;
+end;
+
+function SerializeYAMLToFile(ADocument: TYAMLDocument; const AFileName: string): Boolean;
+begin
+  Result := WriteFile(SerializeYAML(ADocument), AFileName);
+end;
+
+function SerializeYAMLToFile(ADocument: TYAMLDocument; const AFileName: string;
+  const AOptions: TYAMLEmitOptions): Boolean;
+begin
+  Result := WriteFile(SerializeYAML(ADocument, AOptions), AFileName);
+end;
+
+function SerializeYAMLToFile(AStream: TYAMLStream; const AFileName: string): Boolean;
+begin
+  Result := WriteFile(SerializeYAML(AStream), AFileName);
+end;
+
+function SerializeYAMLToFile(AStream: TYAMLStream; const AFileName: string;
+  const AOptions: TYAMLEmitOptions): Boolean;
+begin
+  Result := WriteFile(SerializeYAML(AStream, AOptions), AFileName);
+end;
+
+procedure SerializeYAMLToStream(ADocument: TYAMLDocument; AStream: TStream);
+begin
+  WriteYAMLText(SerializeYAML(ADocument), AStream);
+end;
+
+procedure SerializeYAMLToStream(ADocument: TYAMLDocument; AStream: TStream;
+  const AOptions: TYAMLEmitOptions);
+begin
+  WriteYAMLText(SerializeYAML(ADocument, AOptions), AStream);
 end;
 
 end.

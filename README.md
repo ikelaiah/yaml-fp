@@ -4,56 +4,30 @@
 [![Free Pascal](https://img.shields.io/badge/Free%20Pascal-3.2.2-blue.svg)](https://www.freepascal.org/)
 [![Lazarus](https://img.shields.io/badge/Lazarus-4.8-orange.svg)](https://www.lazarus-ide.org/)
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
+[![yaml-test-suite](https://img.shields.io/badge/yaml--test--suite-402%2F402-brightgreen.svg)](tests/conformance/README.md)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-0.4.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.5.0-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
 
-> **Status: in development.** v0.4.0 reads YAML into a node tree with typed path lookups, and passes every event, JSON and error case of the official yaml-test-suite. Writing YAML arrives in the next milestone. See the [roadmap](docs/Roadmap.md).
+> **Status: in development.** v0.5.0 reads and writes YAML. It passes every case of the official yaml-test-suite, and every valid case writes back to identical events. See the [roadmap](docs/Roadmap.md).
 
-Goals for v1.0:
-
-- **Correct:** pass the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite), with results published here.
+- **Correct:** all 402 [yaml-test-suite](https://github.com/yaml/yaml-test-suite) cases, results published below.
 - **Easy:** one unit, typed lookups by path with defaults, ordered `for..in`.
-- **Faithful:** key order, scalar styles, anchors and tags survive a parse → emit round trip.
+- **Faithful:** key order, scalar styles, flow or block layout, anchors and tags survive a round trip.
 - **No dependencies:** only the FPC RTL. No libyaml, no DLLs.
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Reading values](#reading-values)
+- [Writing YAML](#writing-yaml)
 - [Event API](#event-api)
 - [How it works](#how-it-works)
 - [Error handling](#error-handling)
 - [Installation](#installation)
 - [Testing](#testing)
 - [Contributing](#contributing)
-
-## Event API
-
-For large inputs: streams events without building a tree, so memory use does not grow with the document.
-
-```pascal
-uses
-  YAML.Parser;
-
-var
-  Parser: TYAMLParser;
-  Event: TYAMLEvent;
-begin
-  Parser := TYAMLParser.Create('name: yaml-fp' + LineEnding + 'tags: [fast, pure]');
-  try
-    repeat
-      Event := Parser.Next;
-      WriteLn(YAMLEventToText(Event));  // +STR, +DOC, +MAP, =VAL :name, ...
-    until Event.Kind = yevStreamEnd;
-  finally
-    Parser.Free;
-  end;
-end.
-```
-
-Each `TYAMLEvent` carries `Kind`, `Value`, `Style`, `Anchor`, resolved `Tag`, `Flow`, and `StartMark`/`EndMark` positions.
 
 ## Quick start
 
@@ -64,6 +38,8 @@ server:
   host: localhost
   ports: [8080, 8081]
 ```
+
+Read it:
 
 ```pascal
 uses
@@ -88,6 +64,24 @@ begin
     Doc.Free;  // frees the whole tree
   end;
 end.
+```
+
+Change it and write it back:
+
+```pascal
+Doc.GetMapping(['server']).Add('tls', TYAMLScalar.Create('true', yskBoolean));
+Doc.GetMapping(['server']).Add('motd', TYAMLScalar.Create('Hello'#10'world'#10));
+SerializeYAMLToFile(Doc, 'config.yaml');
+```
+
+```yaml
+server:
+  host: localhost
+  ports: [8080, 8081]
+  tls: true
+  motd: |
+    Hello
+    world
 ```
 
 ## Reading values
@@ -116,6 +110,58 @@ Options (`DefaultYAMLParseOptions`, then pass to any `Parse*` call):
 | `MaxDepth` | 512 | Deepest collection nesting; 0 for no limit |
 | `AllowDuplicateKeys` | `False` | Repeated mapping keys raise `EYAMLParserException` unless set |
 
+## Writing YAML
+
+| Call | Does |
+| --- | --- |
+| `SerializeYAML(Doc)`, `SerializeYAML(Node)`, `SerializeYAML(Stream)` | Returns the YAML text |
+| `SerializeYAMLToFile(Doc or Stream, FileName)` | Writes UTF-8; returns `False` if the file cannot be written |
+| `SerializeYAMLToStream(Doc, Stream)` | Writes at the stream's current position |
+
+- **Round trips are faithful.** Parsed documents keep key order, quoting, block or flow layout, anchors, tags and `---`/`...` markers. Comments are not kept.
+- **Meaning is kept.** A string that would read back as another type is quoted: `'true'`, `'8080'`, `''`.
+- **New values look hand-written.** `TYAMLScalar.Create('text')` is written plain when that is safe, quoted when needed, and as a `|` block when it holds line breaks (`#10`; a carriage return needs double quotes).
+- **Long lines fold** at spaces before column 80; folding never changes the value.
+
+Options (`DefaultYAMLEmitOptions`, then pass to any `Serialize*` call):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `Indent` | 2 | Spaces per level, 2 to 9 |
+| `LineWidth` | 80 | Fold long scalars and flow collections; 0 never folds |
+| `IndentSequences` | `True` | `key:` then `  - item`; `False` puts `- item` at the key's column |
+| `PreserveStyle` | `True` | Keep each node's style; `False` writes block collections and the plainest style that keeps the meaning |
+| `Schema` | `ysCore` | The schema readers will use; decides which strings need quotes |
+
+## Event API
+
+For large inputs, or to transform YAML without a tree: events stream in and out.
+
+```pascal
+uses
+  YAML.Parser, YAML.Emitter;
+
+var
+  Parser: TYAMLParser;
+  Event: TYAMLEvent;
+begin
+  Parser := TYAMLParser.Create('name: yaml-fp' + LineEnding + 'tags: [fast, pure]');
+  try
+    repeat
+      Event := Parser.Next;
+      WriteLn(YAMLEventToText(Event));  // +STR, +DOC, +MAP, =VAL :name, ...
+    until Event.Kind = yevStreamEnd;
+  finally
+    Parser.Free;
+  end;
+
+  { Reformat: tidy spacing, keep styles }
+  WriteLn(EmitYAMLEvents(ParseYAMLEvents('a:   [ 1,2 ]')));  // a: [1, 2]
+end.
+```
+
+Each `TYAMLEvent` carries `Kind`, `Value`, `Style`, `Anchor`, resolved `Tag`, `Flow`, and `StartMark`/`EndMark` positions. `TYAMLEmitter.Emit` takes the same events.
+
 ## How it works
 
 ```mermaid
@@ -138,8 +184,10 @@ flowchart LR
 | `YAML.Parser` | Tokens → events: the streaming API. Resolves tags, checks aliases | 0.3.0 |
 | `YAML.Composer` | Events → documents; anchors, duplicate keys, depth limit | 0.4.0 |
 | `YAML.Resolver` | Scalar text → null, boolean, integer, float or string (Core, JSON, Failsafe) | 0.4.0 |
+| `YAML.Serializer` | Documents → events; guards each scalar's meaning | 0.5.0 |
+| `YAML.Emitter` | Events → text; style choice, indentation, line folding | 0.5.0 |
 
-Full design: [docs/Roadmap.md](docs/Roadmap.md).
+A guided tour with diagrams and a worked example: [docs/Architecture.md](docs/Architecture.md). Plan: [docs/Roadmap.md](docs/Roadmap.md).
 
 ## Error handling
 
@@ -147,7 +195,7 @@ Full design: [docs/Roadmap.md](docs/Roadmap.md).
 | --- | --- |
 | `EYAMLParserException` | Invalid YAML or malformed input bytes. `Line`, `Column` and `Reason` give the details; the message reads `mapping values are not allowed in this context at line 3, column 7` |
 | `EYAMLException` | Base class. Also raised when a typed accessor meets another type |
-| `EYAMLEmitterException` | A value cannot be written as YAML |
+| `EYAMLEmitterException` | A tree or event stream cannot be written: invalid UTF-8, an invalid anchor name, an alias written before its anchor, events out of order |
 
 ## Installation
 
@@ -166,9 +214,10 @@ Then either:
 
 | Suite | Result |
 | --- | --- |
-| Project tests, Debug build with `heaptrc` | 94/94, 0 unfreed blocks |
-| [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17` | 308/308 valid (events and documents), 279/279 JSON, 94/94 invalid rejected, 0 unfreed blocks |
-| Fuzzing: scanner, parser, composer and accessors (every prefix + random mutations of the corpus and suite, range checks on) | 159,800 inputs, no crashes, 0 unfreed blocks |
+| Project tests, Debug build with `heaptrc` | 115/115, 0 unfreed blocks |
+| [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17`: reading | 308/308 valid cases match `test.event`, 279/279 match `in.json`, 94/94 invalid cases rejected |
+| yaml-test-suite: writing | 308/308 write back to identical events (from events and from node trees) with stable text; 308/308 keep their meaning with `PreserveStyle` off |
+| Fuzzing: every prefix and random mutations of the corpus and suite, range checks on | 159,800 inputs: no crashes, no leaks, every parsed input writes back to identical events |
 
 Build and run from the repository root (use `tests\TestRunner.exe` on Windows):
 
@@ -183,14 +232,14 @@ tests/TestRunner --all --format=plain
 Expected summary:
 
 ```text
-Number of run tests: 94
+Number of run tests: 115
 Number of errors:    0
 Number of failures:  0
 ```
 
 Run the yaml-test-suite: see [tests/conformance/README.md](tests/conformance/README.md).
 
-Fuzz the scanner, parser and composer (use `tests\fuzz\FuzzParser.exe` on Windows; the suite argument is optional):
+Fuzz reading and writing (use `tests\fuzz\FuzzParser.exe` on Windows; the suite argument is optional):
 
 ```bash
 fpc -MObjFPC -Sh -Cr -Co -Ci -gh -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzParser.lpr

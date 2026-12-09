@@ -5,9 +5,13 @@ program YAMLTestSuite;
   Usage: YAMLTestSuite <suite-dir> [known-failures.txt] [--verbose]
 
   - A case with an `error` file passes when parsing raises EYAMLParserException.
-  - Any other case passes when its events match `test.event` exactly, it
-    composes into documents without error, and, when it has `in.json`, the
-    documents equal those JSON values.
+  - Any other case passes when:
+    - its events match `test.event` exactly;
+    - it composes into documents and, with `in.json`, they equal the JSON values;
+    - written back by the emitter (from its events, and from its node tree),
+      it re-reads to exactly the same events, and writing again gives the same text;
+    - written with PreserveStyle off, it re-reads to documents with the same meaning;
+    - `out.yaml` and `emit.yaml`, when present, compose to the same documents.
   - IDs listed in known-failures.txt may fail; a listed case that passes is
     reported so the list stays honest.
   Exit code 0 when every unlisted case passes and no listed case passes. }
@@ -15,7 +19,8 @@ program YAMLTestSuite;
 {$mode objfpc}{$H+}{$J-}
 
 uses
-  SysUtils, Classes, Math, YAML.Types, YAML.Parser, YAML.Composer;
+  SysUtils, Classes, Math, YAML.Types, YAML.Parser, YAML.Composer, YAML.Emitter,
+  YAML.Serializer;
 
 { ---- Minimal JSON reader for in.json (several values may follow each other) ---- }
 
@@ -399,12 +404,91 @@ begin
   end;
 end;
 
+{ ---- Comparing documents by meaning ---- }
+
+{ Scalars mean the same when their kinds match and their values do: nulls
+  always, booleans and numbers by value, strings by text }
+function SameScalar(A, B: TYAMLScalar): Boolean;
+begin
+  if A.ScalarKind <> B.ScalarKind then
+    Exit(False);
+  case A.ScalarKind of
+    yskNull: Result := True;
+    yskBoolean: Result := A.AsBoolean = B.AsBoolean;
+    yskFloat: Result := (A.AsFloat = B.AsFloat) or (IsNan(A.AsFloat) and IsNan(B.AsFloat));
+    yskInteger:
+      try
+        Result := A.AsInteger = B.AsInteger;
+      except
+        on EYAMLException do
+          Result := A.Value = B.Value;
+      end;
+  else
+    Result := A.Value = B.Value;
+  end;
+end;
+
+function SameNode(A, B: TYAMLNode; out AWhy: string): Boolean;
+var
+  I: Integer;
+begin
+  AWhy := '';
+  if A.Kind <> B.Kind then
+    AWhy := 'node kinds differ at ' + Describe(A)
+  else if A.Anchor <> B.Anchor then
+    AWhy := 'anchors differ at ' + Describe(A)
+  else if A.Kind = ynkAlias then
+  begin
+    if TYAMLAlias(A).Name <> TYAMLAlias(B).Name then
+      AWhy := 'aliases differ at ' + Describe(A);
+  end
+  else if A.ResolvedTag <> B.ResolvedTag then
+    AWhy := Format('tags differ at %s: %s vs %s', [Describe(A), A.ResolvedTag, B.ResolvedTag])
+  else
+    case A.Kind of
+      ynkScalar:
+        if not SameScalar(TYAMLScalar(A), TYAMLScalar(B)) then
+          AWhy := Format('values differ: "%s" vs "%s"', [TYAMLScalar(A).Value, TYAMLScalar(B).Value]);
+      ynkSequence:
+        if TYAMLSequence(A).Count <> TYAMLSequence(B).Count then
+          AWhy := 'sequence lengths differ at ' + Describe(A)
+        else
+          for I := 0 to TYAMLSequence(A).Count - 1 do
+            if not SameNode(TYAMLSequence(A)[I], TYAMLSequence(B)[I], AWhy) then
+              Break;
+      ynkMapping:
+        if TYAMLMapping(A).Count <> TYAMLMapping(B).Count then
+          AWhy := 'mapping sizes differ at ' + Describe(A)
+        else
+          for I := 0 to TYAMLMapping(A).Count - 1 do
+            if not SameNode(TYAMLMapping(A).Keys[I], TYAMLMapping(B).Keys[I], AWhy) or
+              not SameNode(TYAMLMapping(A).Values[I], TYAMLMapping(B).Values[I], AWhy) then
+              Break;
+    end;
+  Result := AWhy = '';
+end;
+
+function SameStreams(A, B: TYAMLStream; out AWhy: string): Boolean;
+var
+  I: Integer;
+begin
+  AWhy := '';
+  if A.Count <> B.Count then
+    AWhy := Format('%d documents vs %d', [A.Count, B.Count])
+  else
+    for I := 0 to A.Count - 1 do
+      if not SameNode(A[I].Root, B[I].Root, AWhy) then
+        Break;
+  Result := AWhy = '';
+end;
+
 { ---- Runner ---- }
 
 var
   Known, Report: TStringList;
   Verbose: Boolean;
   ValidTotal, ValidPassed, ErrorTotal, ErrorPassed, JSONTotal, JSONPassed: Integer;
+  RoundTripPassed, NormalizedPassed, OutTotal, OutPassed: Integer;
   Unexpected, NowPassing, KnownFailing: Integer;
 
 function ReadBytes(const AFileName: string): RawByteString;
@@ -530,11 +614,157 @@ begin
   end;
 end;
 
+{ Emitting a valid case, from its events and from its node tree, must re-read to
+  the same events; emitting the re-read events must give the same text again }
+function CheckRoundTrip(const ADir: string; const AInput: RawByteString; out ADetail: string): Boolean;
+var
+  Expected, Text, Again: string;
+  Stream: TYAMLStream;
+
+  function Same(const AWhat, AText: string): Boolean;
+  var
+    Actual: string;
+  begin
+    try
+      Actual := YAMLEventsToText(AText);
+    except
+      on E: EYAMLParserException do
+      begin
+        ADetail := AWhat + ' output rejected: ' + E.Message;
+        if Verbose then
+          ADetail := ADetail + LineEnding + '  output: ' + Visible(AText);
+        Exit(False);
+      end;
+    end;
+    Result := Actual = Expected;
+    if not Result then
+    begin
+      ADetail := AWhat + ' round trip: ' + FirstDifference(Expected, Actual);
+      if Verbose then
+        ADetail := ADetail + LineEnding + '  input:  ' + Visible(AInput) +
+          LineEnding + '  output: ' + Visible(AText);
+    end;
+  end;
+
+begin
+  ADetail := '';
+  Expected := StringReplace(ReadBytes(ADir + 'test.event'), #13#10, #10, [rfReplaceAll]);
+  Text := EmitYAMLEvents(ParseYAMLEvents(AInput));
+  if not Same('event', Text) then
+    Exit(False);
+  Again := EmitYAMLEvents(ParseYAMLEvents(Text));
+  if Again <> Text then
+  begin
+    ADetail := 'output changes when written again: ' + FirstDifference(Text, Again);
+    if Verbose then
+      ADetail := ADetail + LineEnding + '  first:  ' + Visible(Text) + LineEnding + '  second: ' + Visible(Again);
+    Exit(False);
+  end;
+  Stream := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
+  try
+    Text := SerializeYAMLStream(Stream, DefaultYAMLEmitOptions);
+  finally
+    Stream.Free;
+  end;
+  Result := Same('node tree', Text);
+end;
+
+{ With PreserveStyle off the output may change style, never meaning }
+function CheckNormalized(const AInput: RawByteString; out ADetail: string): Boolean;
+var
+  Options: TYAMLEmitOptions;
+  Original, Reread: TYAMLStream;
+  Text, Why: string;
+begin
+  ADetail := '';
+  Options := DefaultYAMLEmitOptions;
+  Options.PreserveStyle := False;
+  Text := EmitYAMLEvents(ParseYAMLEvents(AInput), Options);
+  Reread := nil;
+  Original := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
+  try
+    try
+      Reread := ComposeYAMLAll(Text, DefaultYAMLParseOptions);
+    except
+      on E: EYAMLParserException do
+      begin
+        ADetail := 'normalized output rejected: ' + E.Message;
+        if Verbose then
+          ADetail := ADetail + LineEnding + '  output: ' + Visible(Text);
+        Exit(False);
+      end;
+    end;
+    Result := SameStreams(Original, Reread, Why);
+    if not Result then
+    begin
+      ADetail := 'normalized output: ' + Why;
+      if Verbose then
+        ADetail := ADetail + LineEnding + '  output: ' + Visible(Text);
+    end;
+  finally
+    Reread.Free;
+    Original.Free;
+  end;
+end;
+
+{ out.yaml and emit.yaml (the suite's reference outputs) must mean the same as in.yaml }
+function CheckReferenceOutputs(const ADir: string; const AInput: RawByteString;
+  out ADetail: string): Boolean;
+var
+  Original, Other: TYAMLStream;
+  Why, Name: string;
+  Names: array[0..1] of string = ('out.yaml', 'emit.yaml');
+begin
+  ADetail := '';
+  Result := True;
+  Original := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
+  try
+    for Name in Names do
+    begin
+      if not FileExists(ADir + Name) then
+        Continue;
+      Inc(OutTotal);
+      Other := nil;
+      try
+        try
+          Other := ComposeYAMLAll(ReadBytes(ADir + Name), DefaultYAMLParseOptions);
+          if SameStreams(Original, Other, Why) then
+            Inc(OutPassed)
+          else
+          begin
+            ADetail := Name + ': ' + Why;
+            Result := False;
+          end;
+        except
+          on E: EYAMLParserException do
+          begin
+            ADetail := Name + ' rejected: ' + E.Message;
+            Result := False;
+          end;
+        end;
+      finally
+        Other.Free;
+      end;
+    end;
+  finally
+    Original.Free;
+  end;
+end;
+
+procedure AddDetail(var ADetail: string; const AMore: string);
+begin
+  if AMore = '' then
+    Exit;
+  if ADetail <> '' then
+    ADetail := ADetail + '; ';
+  ADetail := ADetail + AMore;
+end;
+
 procedure RunCase(const ADir, AId: string);
 var
   Input: RawByteString;
-  Detail, DocDetail: string;
-  IsError, Ok, DocsOk, HasJSON: Boolean;
+  Detail, DocDetail, MoreDetail: string;
+  IsError, Ok, DocsOk, HasJSON, RoundTripOk, NormalizedOk, OutOk: Boolean;
 begin
   Input := ReadBytes(ADir + 'in.yaml');
   IsError := FileExists(ADir + 'error');
@@ -566,6 +796,34 @@ begin
     Detail := Detail + DocDetail;
   end;
   Ok := Ok and DocsOk;
+
+  { Writing is checked on valid cases that read correctly }
+  if Ok and not IsError then
+  begin
+    try
+      RoundTripOk := CheckRoundTrip(ADir, Input, MoreDetail);
+      AddDetail(Detail, MoreDetail);
+      NormalizedOk := CheckNormalized(Input, MoreDetail);
+      AddDetail(Detail, MoreDetail);
+      OutOk := CheckReferenceOutputs(ADir, Input, MoreDetail);
+      AddDetail(Detail, MoreDetail);
+    except
+      on E: Exception do
+      begin
+        WriteLn(StdErr, 'CRASH writing ', AId, ':');
+        DumpExceptionBackTrace(StdErr);
+        RoundTripOk := False;
+        NormalizedOk := False;
+        OutOk := False;
+        AddDetail(Detail, 'CRASH ' + E.ClassName + ': ' + E.Message);
+      end;
+    end;
+    if RoundTripOk then
+      Inc(RoundTripPassed);
+    if NormalizedOk then
+      Inc(NormalizedPassed);
+    Ok := RoundTripOk and NormalizedOk and OutOk;
+  end;
 
   if IsError then
   begin
@@ -688,9 +946,12 @@ begin
     for I := 0 to Report.Count - 1 do
       WriteLn(Report[I]);
     WriteLn;
-    WriteLn(Format('Valid cases:   %d/%d pass (events, documents and JSON)', [ValidPassed, ValidTotal]));
+    WriteLn(Format('Valid cases:   %d/%d pass (reading and writing)', [ValidPassed, ValidTotal]));
     WriteLn(Format('Invalid cases: %d/%d rejected', [ErrorPassed, ErrorTotal]));
     WriteLn(Format('JSON cases:    %d/%d match in.json', [JSONPassed, JSONTotal]));
+    WriteLn(Format('Round trip:    %d/%d re-read to identical events and write stable text', [RoundTripPassed, ValidTotal]));
+    WriteLn(Format('Normalized:    %d/%d keep their meaning with PreserveStyle off', [NormalizedPassed, ValidTotal]));
+    WriteLn(Format('Reference:     %d/%d out.yaml and emit.yaml files mean the same as in.yaml', [OutPassed, OutTotal]));
     WriteLn(Format('Known failures: %d listed, %d still failing, %d now passing',
       [Known.Count, KnownFailing, NowPassing]));
     WriteLn(Format('Unexpected failures: %d', [Unexpected]));

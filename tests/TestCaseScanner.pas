@@ -123,7 +123,7 @@ end;
 
 function TokenText(const AToken: TYAMLToken): string;
 const
-  StyleNames: array[TYAMLScalarStyle] of string = ('PLAIN', 'SQ', 'DQ', 'LIT', 'FOLD');
+  StyleNames: array[TYAMLScalarStyle] of string = ('PLAIN', 'SQ', 'DQ', 'LIT', 'FOLD', 'ANY');
 begin
   case AToken.Kind of
     ytkVersionDirective: Result := Format('VERSION(%d.%d)', [AToken.Major, AToken.Minor]);

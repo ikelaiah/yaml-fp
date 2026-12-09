@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v0.5.0 - Writing YAML (unreleased)
+
+- Added `YAML.Emitter`: `TYAMLEmitter` writes events as YAML; `EmitYAMLEvents` writes a whole event stream.
+- Added `YAML.Serializer` and, in the `YAML` facade, `SerializeYAML` (document, node or stream), `SerializeYAMLToFile` and `SerializeYAMLToStream`, with `TYAMLEmitOptions` (`Indent`, `LineWidth`, `IndentSequences`, `PreserveStyle`, `Schema`).
+- Round trips keep key order, scalar styles, flow or block layout, anchors, tags, directives and document markers.
+- Strings that would read back as another type are quoted; other kinds that the schema would not recognise get a tag.
+- Added `yssAny`, the new default style of `TYAMLScalar.Create`: the emitter writes plain, quoted or a `|` block as fits.
+- Added `ParseYAMLEvents` and `TYAMLEventArray` to `YAML.Parser`.
+- The yaml-test-suite runner now writes every valid case back (from events and from node trees) and requires identical events and stable text; output with `PreserveStyle` off must keep the meaning; `out.yaml` and `emit.yaml` must mean the same as `in.yaml`.
+- The fuzzer now writes back every input that parses and requires identical events.
+- Added docs/Architecture.md: a guided tour with diagrams and a worked example.
+- Added emitter tests (115 tests in total).
+
 ### v0.4.0 - Node Tree (unreleased)
 
 - Added the node tree in `YAML.Types`: `TYAMLScalar`, `TYAMLSequence`, `TYAMLMapping` (ordered, any key type), `TYAMLAlias`, `TYAMLDocument`, `TYAMLStream`, with `for..in` support.

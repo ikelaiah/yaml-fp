@@ -138,7 +138,7 @@ jobs:
             grep --quiet --extended-regexp "^0 unfreed memory blocks" conformance.log
           fi
 
-      - name: Fuzz the scanner, parser and composer
+      - name: Fuzz reading and writing
         shell: bash
         run: |
           mkdir -p tests/fuzz/lib
