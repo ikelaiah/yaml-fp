@@ -93,6 +93,8 @@ type
     FColumn: Integer;       // 0-based, in characters
 
     FTokens: array of TYAMLToken;
+    { Scratch buffers reused by the scalar scanners }
+    FBuffer, FLeading, FTrailing, FSpaces: TYAMLTextBuffer;
     FHead: Integer;
     FTail: Integer;
     FTokensParsed: Integer;
@@ -192,6 +194,9 @@ type
     { Returns and consumes the next token. After STREAM-END, keeps returning STREAM-END
       @raises EYAMLParserException on invalid YAML }
     function Next: TYAMLToken;
+    { Consumes the next token without returning it; faster than Next
+      @raises EYAMLParserException on invalid YAML }
+    procedure Skip;
   end;
 
 { Returns a short readable name for a token kind, e.g. 'block mapping start'
@@ -327,20 +332,31 @@ end;
 function TYAMLScanner.Next: TYAMLToken;
 begin
   Result := Peek;
+  Skip;
+end;
+
+procedure TYAMLScanner.Skip;
+begin
   if FDone then
     Exit;
-  FTokens[FHead] := Default(TYAMLToken);
+  FetchMoreTokens;
+  if FTokens[FHead].Kind = ytkStreamEnd then
+  begin
+    FDone := True;
+    FLastToken := FTokens[FHead];
+  end;
+  with FTokens[FHead] do
+  begin
+    Value := '';
+    Handle := '';
+    Suffix := '';
+  end;
   Inc(FHead);
   Inc(FTokensParsed);
   if FHead = FTail then
   begin
     FHead := 0;
     FTail := 0;
-  end;
-  if Result.Kind = ytkStreamEnd then
-  begin
-    FDone := True;
-    FLastToken := Result;
   end;
 end;
 
@@ -1142,7 +1158,6 @@ end;
 function TYAMLScanner.ScanBlockScalar(ALiteral: Boolean): TYAMLToken;
 var
   StartMark: TYAMLMark;
-  Buffer, Leading, Trailing: TYAMLTextBuffer;
   Chomping, Increment, Indent, MinIndent: Integer;
   LeadingBlank, TrailingBlank: Boolean;
 
@@ -1164,9 +1179,9 @@ var
   end;
 
 begin
-  Buffer.Clear;
-  Leading.Clear;
-  Trailing.Clear;
+  FBuffer.Clear;
+  FLeading.Clear;
+  FTrailing.Clear;
   StartMark := Mark;
   Advance;  // '|' or '>'
 
@@ -1204,7 +1219,7 @@ begin
     Indent := FIndent + Increment
   else
     Indent := MinIndent;
-  ScanBlockScalarBreaks(Indent, Increment = 0, MinIndent, Trailing);
+  ScanBlockScalarBreaks(Indent, Increment = 0, MinIndent, FTrailing);
 
   LeadingBlank := False;
   while (FColumn = Indent) and (Ch(0) <> #0) and not AtDocumentIndicator do
@@ -1212,37 +1227,37 @@ begin
     TrailingBlank := IsBlank(Ch(0));
     { Folding: a single line break between two non-indented lines
       becomes a space. }
-    if not ALiteral and not Leading.IsEmpty and not LeadingBlank and not TrailingBlank then
+    if not ALiteral and not FLeading.IsEmpty and not LeadingBlank and not TrailingBlank then
     begin
-      if Trailing.IsEmpty then
-        Buffer.Add(' ');
+      if FTrailing.IsEmpty then
+        FBuffer.Add(' ');
     end
     else
-      Buffer.Add(Leading.Text);
-    Leading.Clear;
-    Buffer.Add(Trailing.Text);
-    Trailing.Clear;
+      FBuffer.Add(FLeading.Text);
+    FLeading.Clear;
+    FBuffer.Add(FTrailing.Text);
+    FTrailing.Clear;
 
     LeadingBlank := IsBlank(Ch(0));
     while not IsBreakZ(Ch(0)) do
-      CopyChar(Buffer);
+      CopyChar(FBuffer);
     if Ch(0) = #0 then
     begin
       { The last line ends at the end of the input: treat it as ending with a break }
-      Leading.Add(#10);
+      FLeading.Add(#10);
       Break;
     end;
-    ReadBreak(Leading);
-    ScanBlockScalarBreaks(Indent, False, MinIndent, Trailing);
+    ReadBreak(FLeading);
+    ScanBlockScalarBreaks(Indent, False, MinIndent, FTrailing);
   end;
 
   if Chomping <> -1 then
-    Buffer.Add(Leading.Text);
+    FBuffer.Add(FLeading.Text);
   if Chomping = 1 then
-    Buffer.Add(Trailing.Text);
+    FBuffer.Add(FTrailing.Text);
 
   Result := NewToken(ytkScalar, StartMark, Mark);
-  Result.Value := Buffer.Text;
+  Result.Value := FBuffer.Text;
   if ALiteral then
     Result.Style := yssLiteral
   else
@@ -1297,15 +1312,14 @@ end;
 function TYAMLScanner.ScanFlowScalar(ASingle: Boolean): TYAMLToken;
 var
   StartMark: TYAMLMark;
-  Buffer, Leading, Trailing, Spaces: TYAMLTextBuffer;
   LeadingBlanks, AfterBreak, CountingSpaces: Boolean;
   LineSpaces: Integer;
   Quote: Char;
 begin
-  Buffer.Clear;
-  Leading.Clear;
-  Trailing.Clear;
-  Spaces.Clear;
+  FBuffer.Clear;
+  FLeading.Clear;
+  FTrailing.Clear;
+  FSpaces.Clear;
   StartMark := Mark;
   if ASingle then
     Quote := ''''
@@ -1335,7 +1349,7 @@ begin
     begin
       if ASingle and (Ch(0) = '''') and (Ch(1) = '''') then
       begin
-        Buffer.Add('''');
+        FBuffer.Add('''');
         Advance;
         Advance;
       end
@@ -1353,9 +1367,9 @@ begin
         Break;
       end
       else if not ASingle and (Ch(0) = '\') then
-        ScanEscape(Buffer)
+        ScanEscape(FBuffer)
       else
-        CopyChar(Buffer);
+        CopyChar(FBuffer);
     end;
     if Ch(0) = Quote then
       Break;
@@ -1369,20 +1383,20 @@ begin
           else
             CountingSpaces := False;
         if not LeadingBlanks then
-          Spaces.Add(Ch(0));
+          FSpaces.Add(Ch(0));
         Advance;
       end
       else
       begin
         if not LeadingBlanks then
         begin
-          Spaces.Clear;
-          Leading.Clear;
-          ReadBreak(Leading);
+          FSpaces.Clear;
+          FLeading.Clear;
+          ReadBreak(FLeading);
           LeadingBlanks := True;
         end
         else
-          ReadBreak(Trailing);
+          ReadBreak(FTrailing);
         AfterBreak := True;
         CountingSpaces := True;
         LineSpaces := 0;
@@ -1391,17 +1405,17 @@ begin
     { Line folding: one break becomes a space, more breaks become n-1 newlines }
     if LeadingBlanks then
     begin
-      if not Leading.IsEmpty and Trailing.IsEmpty then
-        Buffer.Add(' ')
+      if not FLeading.IsEmpty and FTrailing.IsEmpty then
+        FBuffer.Add(' ')
       else
-        Buffer.Add(Trailing.Text);
-      Leading.Clear;
-      Trailing.Clear;
+        FBuffer.Add(FTrailing.Text);
+      FLeading.Clear;
+      FTrailing.Clear;
     end
     else
     begin
-      Buffer.Add(Spaces.Text);
-      Spaces.Clear;
+      FBuffer.Add(FSpaces.Text);
+      FSpaces.Clear;
     end;
   until False;
   Advance;  // closing quote
@@ -1411,7 +1425,7 @@ begin
     Error('expected whitespace, a comment or a line break after a quoted scalar');
 
   Result := NewToken(ytkScalar, StartMark, Mark);
-  Result.Value := Buffer.Text;
+  Result.Value := FBuffer.Text;
   if ASingle then
     Result.Style := yssSingleQuoted
   else
@@ -1475,13 +1489,12 @@ end;
 function TYAMLScanner.ScanPlainScalar: TYAMLToken;
 var
   StartMark, EndMark: TYAMLMark;
-  Buffer, Trailing, Spaces: TYAMLTextBuffer;
   LeadingBlanks, CountingSpaces: Boolean;
   Indent, LineSpaces, Effective: Integer;
 begin
-  Buffer.Clear;
-  Trailing.Clear;
-  Spaces.Clear;
+  FBuffer.Clear;
+  FTrailing.Clear;
+  FSpaces.Clear;
   StartMark := Mark;
   EndMark := StartMark;
   Indent := FIndent + 1;
@@ -1505,20 +1518,20 @@ begin
 
       if LeadingBlanks then
       begin
-        if Trailing.IsEmpty then
-          Buffer.Add(' ')
+        if FTrailing.IsEmpty then
+          FBuffer.Add(' ')
         else
-          Buffer.Add(Trailing.Text);
-        Trailing.Clear;
+          FBuffer.Add(FTrailing.Text);
+        FTrailing.Clear;
         LeadingBlanks := False;
       end
-      else if not Spaces.IsEmpty then
+      else if not FSpaces.IsEmpty then
       begin
-        Buffer.Add(Spaces.Text);
-        Spaces.Clear;
+        FBuffer.Add(FSpaces.Text);
+        FSpaces.Clear;
       end;
 
-      CopyChar(Buffer);
+      CopyChar(FBuffer);
       EndMark := Mark;
     end;
 
@@ -1539,19 +1552,19 @@ begin
             FLeadingSpaces := LineSpaces;
           end;
         if not LeadingBlanks then
-          Spaces.Add(Ch(0));
+          FSpaces.Add(Ch(0));
         Advance;
       end
       else
       begin
         if not LeadingBlanks then
         begin
-          Spaces.Clear;
+          FSpaces.Clear;
           LeadingBlanks := True;
           AdvanceBreak;
         end
         else
-          ReadBreak(Trailing);
+          ReadBreak(FTrailing);
         CountingSpaces := True;
         LineSpaces := 0;
       end;
@@ -1568,7 +1581,7 @@ begin
     FSimpleKeyAllowed := True;
 
   Result := NewToken(ytkScalar, StartMark, EndMark);
-  Result.Value := Buffer.Text;
+  Result.Value := FBuffer.Text;
   Result.Style := yssPlain;
 end;
 

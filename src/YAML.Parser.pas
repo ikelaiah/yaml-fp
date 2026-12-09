@@ -36,12 +36,9 @@ type
     yevMappingEnd
   );
 
-  { A %TAG directive }
-  TYAMLTagDirective = record
-    Handle: string;
-    Prefix: string;
-  end;
-  TYAMLTagDirectives = array of TYAMLTagDirective;
+  { A %TAG directive (declared in YAML.Types) }
+  TYAMLTagDirective = YAML.Types.TYAMLTagDirective;
+  TYAMLTagDirectives = YAML.Types.TYAMLTagDirectives;
 
   { One event }
   TYAMLEvent = record
@@ -109,7 +106,7 @@ type
 
     function ParseNext: TYAMLEvent;
     function ParseStreamStart: TYAMLEvent;
-    function ParseDocumentStart(AFirst: Boolean): TYAMLEvent;
+    function ParseDocumentStart: TYAMLEvent;
     function ParseDocumentContent: TYAMLEvent;
     function ParseDocumentEnd: TYAMLEvent;
     function ParseNode(ABlock, AIndentlessSequence: Boolean): TYAMLEvent;
@@ -420,8 +417,7 @@ begin
     Exit(NewEvent(yevStreamEnd, Default(TYAMLMark), Default(TYAMLMark)));
   case FState of
     psStreamStart: Result := ParseStreamStart;
-    psImplicitDocumentStart: Result := ParseDocumentStart(True);
-    psDocumentStart: Result := ParseDocumentStart(False);
+    psImplicitDocumentStart, psDocumentStart: Result := ParseDocumentStart;
     psDocumentContent: Result := ParseDocumentContent;
     psDocumentEnd: Result := ParseDocumentEnd;
     psBlockNode: Result := ParseNode(True, False);
@@ -458,14 +454,14 @@ begin
   FState := psImplicitDocumentStart;
 end;
 
-function TYAMLParser.ParseDocumentStart(AFirst: Boolean): TYAMLEvent;
+function TYAMLParser.ParseDocumentStart: TYAMLEvent;
 var
   Token: TYAMLToken;
 begin
   { Stray '...' markers between documents are allowed }
   while FScanner.PeekKind = ytkDocumentEnd do
   begin
-    FScanner.Next;
+    FScanner.Skip;
     FAllowBareDocument := True;
   end;
   Token := FScanner.Peek;
@@ -488,7 +484,7 @@ begin
     Token := FScanner.Peek;
     if Token.Kind <> ytkDocumentStart then
       Error('did not find expected ''---'' document start', Token.StartMark);
-    FScanner.Next;
+    FScanner.Skip;
     Result.EndMark := Token.EndMark;
     Result.Implicit := False;
     FDocumentStartLine := Token.StartMark.Line;
@@ -497,7 +493,7 @@ begin
   end
   else
   begin
-    FScanner.Next;
+    FScanner.Skip;
     Result := NewEvent(yevStreamEnd, Token.StartMark, Token.EndMark);
     FState := psEnd;
   end;
@@ -527,7 +523,7 @@ begin
   Result.Implicit := True;
   if Token.Kind = ytkDocumentEnd then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     Result.EndMark := Token.EndMark;
     Result.Implicit := False;
     if (FScanner.PeekKind <> ytkStreamEnd)
@@ -552,7 +548,7 @@ begin
   Token := FScanner.Peek;
   if Token.Kind = ytkAlias then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     if FAnchors.IndexOf(Token.Value) < 0 then
       Error(Format('found undefined alias "%s"', [Token.Value]), Token.StartMark);
     FState := PopState;
@@ -568,7 +564,7 @@ begin
   HasTag := False;
   if Token.Kind = ytkAnchor then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     Anchor := Token.Value;
     EndMark := Token.EndMark;
     if FScanner.PeekKind = ytkTag then
@@ -581,7 +577,7 @@ begin
   end
   else if Token.Kind = ytkTag then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     Tag := ResolveTag(Token);
     HasTag := True;
     EndMark := Token.EndMark;
@@ -603,7 +599,7 @@ begin
   end
   else if Token.Kind = ytkScalar then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     Result := NewEvent(yevScalar, StartMark, Token.EndMark);
     Result.Value := Token.Value;
     Result.Style := Token.Style;
@@ -667,7 +663,7 @@ begin
   Token := FScanner.Peek;
   if Token.Kind = ytkBlockEntry then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     if not (FScanner.PeekKind in [ytkBlockEntry, ytkBlockEnd]) then
     begin
       PushState(psBlockSequenceEntry);
@@ -678,7 +674,7 @@ begin
   end;
   if Token.Kind = ytkBlockEnd then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     FState := PopState;
     PopMark;
     Exit(NewEvent(yevSequenceEnd, Token.StartMark, Token.EndMark));
@@ -695,7 +691,7 @@ begin
   Token := FScanner.Peek;
   if Token.Kind = ytkBlockEntry then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     if not (FScanner.PeekKind in [ytkBlockEntry, ytkKey, ytkValue, ytkBlockEnd]) then
     begin
       PushState(psIndentlessSequenceEntry);
@@ -721,7 +717,7 @@ begin
   case Token.Kind of
     ytkKey:
       begin
-        FScanner.Next;
+        FScanner.Skip;
         if not (FScanner.PeekKind in [ytkKey, ytkValue, ytkBlockEnd]) then
         begin
           PushState(psBlockMappingValue);
@@ -738,7 +734,7 @@ begin
       end;
     ytkBlockEnd:
       begin
-        FScanner.Next;
+        FScanner.Skip;
         FState := PopState;
         PopMark;
         Exit(NewEvent(yevMappingEnd, Token.StartMark, Token.EndMark));
@@ -756,7 +752,7 @@ begin
   Token := FScanner.Peek;
   if Token.Kind = ytkValue then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     if not (FScanner.PeekKind in [ytkKey, ytkValue, ytkBlockEnd]) then
     begin
       PushState(psBlockMappingKey);
@@ -786,13 +782,13 @@ begin
       if Token.Kind <> ytkFlowEntry then
         Error(Format('did not find expected '','' or '']'' in flow sequence started at line %d, found %s',
           [TopMark.Line, YAMLTokenKindName(Token.Kind)]), Token.StartMark);
-      FScanner.Next;
+      FScanner.Skip;
       Token := FScanner.Peek;
     end;
     if Token.Kind = ytkKey then
     begin
       { Single pair: [a: b] or [? a : b] }
-      FScanner.Next;
+      FScanner.Skip;
       FState := psFlowSequenceEntryMappingKey;
       Result := NewEvent(yevMappingStart, Token.StartMark, Token.EndMark);
       Result.Flow := True;
@@ -812,7 +808,7 @@ begin
       Exit(ParseNode(False, False));
     end;
   end;
-  FScanner.Next;
+  FScanner.Skip;
   FState := PopState;
   PopMark;
   Result := NewEvent(yevSequenceEnd, Token.StartMark, Token.EndMark);
@@ -839,7 +835,7 @@ begin
   Token := FScanner.Peek;
   if Token.Kind = ytkValue then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     Token := FScanner.Peek;
     if not (Token.Kind in [ytkFlowEntry, ytkFlowSequenceEnd]) then
     begin
@@ -877,12 +873,12 @@ begin
       if Token.Kind <> ytkFlowEntry then
         Error(Format('did not find expected '','' or ''}'' in flow mapping started at line %d, found %s',
           [TopMark.Line, YAMLTokenKindName(Token.Kind)]), Token.StartMark);
-      FScanner.Next;
+      FScanner.Skip;
       Token := FScanner.Peek;
     end;
     if Token.Kind = ytkKey then
     begin
-      FScanner.Next;
+      FScanner.Skip;
       Token := FScanner.Peek;
       if not (Token.Kind in [ytkValue, ytkFlowEntry, ytkFlowMappingEnd]) then
       begin
@@ -904,7 +900,7 @@ begin
       Exit(ParseNode(False, False));
     end;
   end;
-  FScanner.Next;
+  FScanner.Skip;
   FState := PopState;
   PopMark;
   Result := NewEvent(yevMappingEnd, Token.StartMark, Token.EndMark);
@@ -922,7 +918,7 @@ begin
   end;
   if Token.Kind = ytkValue then
   begin
-    FScanner.Next;
+    FScanner.Skip;
     Token := FScanner.Peek;
     if not (Token.Kind in [ytkFlowEntry, ytkFlowMappingEnd]) then
     begin

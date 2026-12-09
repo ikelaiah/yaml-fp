@@ -5,11 +5,11 @@
 [![Lazarus](https://img.shields.io/badge/Lazarus-4.8-orange.svg)](https://www.lazarus-ide.org/)
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-0.3.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.4.0-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
 
-> **Status: in development.** v0.3.0 adds the parser: a streaming event API that passes every event and error case of the official yaml-test-suite. The document tree and emitting arrive in later milestones. See the [roadmap](docs/Roadmap.md).
+> **Status: in development.** v0.4.0 reads YAML into a node tree with typed path lookups, and passes every event, JSON and error case of the official yaml-test-suite. Writing YAML arrives in the next milestone. See the [roadmap](docs/Roadmap.md).
 
 Goals for v1.0:
 
@@ -20,9 +20,10 @@ Goals for v1.0:
 
 ## Contents
 
+- [Quick start](#quick-start)
+- [Reading values](#reading-values)
 - [Event API](#event-api)
-- [Planned usage](#planned-usage)
-- [How it will work](#how-it-will-work)
+- [How it works](#how-it-works)
 - [Error handling](#error-handling)
 - [Installation](#installation)
 - [Testing](#testing)
@@ -30,7 +31,7 @@ Goals for v1.0:
 
 ## Event API
 
-Available now. Streams events without building a tree, so memory use does not grow with the document.
+For large inputs: streams events without building a tree, so memory use does not grow with the document.
 
 ```pascal
 uses
@@ -54,9 +55,7 @@ end.
 
 Each `TYAMLEvent` carries `Kind`, `Value`, `Style`, `Anchor`, resolved `Tag`, `Flow`, and `StartMark`/`EndMark` positions.
 
-## Planned usage
-
-Target API for v1.0. Not implemented yet.
+## Quick start
 
 `config.yaml`:
 
@@ -72,19 +71,52 @@ uses
 
 var
   Doc: TYAMLDocument;
+  Pair: TYAMLPair;
+  Port: TYAMLNode;
 begin
   Doc := ParseYAMLFromFile('config.yaml');
   try
     WriteLn(Doc.GetString(['server', 'host']));              // localhost
     WriteLn(Doc.GetInteger(['server', 'ports', 0], 80));     // 8080
     WriteLn(Doc.GetBoolean(['server', 'tls'], False));       // FALSE (missing, so default)
+
+    for Pair in Doc.GetMapping(['server']) do
+      WriteLn(Pair.Key);                                     // host, ports
+    for Port in Doc.GetSequence(['server', 'ports']) do
+      WriteLn(Port.AsInteger);                               // 8080, 8081
   finally
     Doc.Free;  // frees the whole tree
   end;
 end.
 ```
 
-## How it will work
+## Reading values
+
+| Call | Returns |
+| --- | --- |
+| `ParseYAML(Text)`, `ParseYAMLFromFile`, `ParseYAMLFromStream` | `TYAMLDocument`; raises if the input holds more than one document |
+| `ParseYAMLAll(Text)`, `...FromFile`, `...FromStream` | `TYAMLStream` of documents (`---` separated) |
+| `GetString/GetInteger/GetFloat/GetBoolean(Path, Default)` | The value; `Default` when missing or null |
+| `GetMapping(Path)`, `GetSequence(Path)` | The collection, or `nil` |
+| `FindPath(Path)` | The node, or `nil` |
+| `Node.AsString/AsInteger/AsFloat/AsBoolean/AsMapping/AsSequence` | The value; raises `EYAMLException` on a type mismatch |
+
+- **Paths** mix keys and indexes: `['servers', 0, 'port']`. An integer step into a mapping looks up the key with that text.
+- **Types follow the YAML 1.2 Core schema.** `yes`, `no`, `on` stay strings (no "Norway problem"). `"8080"` is a string: `GetInteger` raises rather than guess.
+- **Integers** are `Int64`, including `0x1F` and `0o17`. **Floats** include `.inf`, `-.inf` and `.nan`; integers widen to floats.
+- **Errors name the path and position**: `server.port: expected an integer, found a string at line 2, column 9`.
+- **Aliases** (`*name`) point at the anchored node; nothing is copied, so "billion laughs" input stays small. Accessors follow aliases.
+- **Order is kept**: mappings iterate in file order.
+
+Options (`DefaultYAMLParseOptions`, then pass to any `Parse*` call):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `Schema` | `ysCore` | `ysJSON` (strict JSON scalars) or `ysFailsafe` (all strings) |
+| `MaxDepth` | 512 | Deepest collection nesting; 0 for no limit |
+| `AllowDuplicateKeys` | `False` | Repeated mapping keys raise `EYAMLParserException` unless set |
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -100,10 +132,12 @@ flowchart LR
 | Unit | Role | Since |
 | --- | --- | --- |
 | `YAML` | The only unit most programs need. Re-exports types and helpers | 0.1.0 |
-| `YAML.Types` | Positions, scalar styles, exceptions; node classes from M3 | 0.1.0 |
+| `YAML.Types` | Node classes, documents, options, positions, exceptions | 0.1.0 |
 | `YAML.Reader` | Bytes → validated UTF-8: BOM, UTF-16/32 detection, rejects malformed input | 0.2.0 |
 | `YAML.Scanner` | Text → tokens. Low level; the parser builds on it | 0.2.0 |
 | `YAML.Parser` | Tokens → events: the streaming API. Resolves tags, checks aliases | 0.3.0 |
+| `YAML.Composer` | Events → documents; anchors, duplicate keys, depth limit | 0.4.0 |
+| `YAML.Resolver` | Scalar text → null, boolean, integer, float or string (Core, JSON, Failsafe) | 0.4.0 |
 
 Full design: [docs/Roadmap.md](docs/Roadmap.md).
 
@@ -132,9 +166,9 @@ Then either:
 
 | Suite | Result |
 | --- | --- |
-| Project tests, Debug build with `heaptrc` | 73/73, 0 unfreed blocks |
-| [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17`, event cases | 308/308 valid, 94/94 invalid rejected |
-| Scanner and parser fuzzing (every prefix + random mutations of the corpus and suite, range checks on) | 153,562 inputs, no crashes, 0 unfreed blocks |
+| Project tests, Debug build with `heaptrc` | 94/94, 0 unfreed blocks |
+| [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17` | 308/308 valid (events and documents), 279/279 JSON, 94/94 invalid rejected, 0 unfreed blocks |
+| Fuzzing: scanner, parser, composer and accessors (every prefix + random mutations of the corpus and suite, range checks on) | 159,800 inputs, no crashes, 0 unfreed blocks |
 
 Build and run from the repository root (use `tests\TestRunner.exe` on Windows):
 
@@ -149,14 +183,14 @@ tests/TestRunner --all --format=plain
 Expected summary:
 
 ```text
-Number of run tests: 73
+Number of run tests: 94
 Number of errors:    0
 Number of failures:  0
 ```
 
 Run the yaml-test-suite: see [tests/conformance/README.md](tests/conformance/README.md).
 
-Fuzz the scanner and parser (use `tests\fuzz\FuzzParser.exe` on Windows; the suite argument is optional):
+Fuzz the scanner, parser and composer (use `tests\fuzz\FuzzParser.exe` on Windows; the suite argument is optional):
 
 ```bash
 fpc -MObjFPC -Sh -Cr -Co -Ci -gh -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzParser.lpr

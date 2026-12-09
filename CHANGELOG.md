@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v0.4.0 - Node Tree (unreleased)
+
+- Added the node tree in `YAML.Types`: `TYAMLScalar`, `TYAMLSequence`, `TYAMLMapping` (ordered, any key type), `TYAMLAlias`, `TYAMLDocument`, `TYAMLStream`, with `for..in` support.
+- Added `ParseYAML`, `ParseYAMLFromFile`, `ParseYAMLFromStream` and the `ParseYAMLAll` variants to the `YAML` facade, with `TYAMLParseOptions` (schema, `MaxDepth`, `AllowDuplicateKeys`).
+- Added typed path lookups on documents and nodes: `GetString`, `GetInteger`, `GetFloat`, `GetBoolean` with defaults, `GetMapping`, `GetSequence`, `FindPath`. Errors name the path and position.
+- Added `YAML.Resolver`: YAML 1.2 Core (default), JSON and Failsafe schemas; `Int64` integers with `0x`/`0o`; floats with `.inf`/`.nan`.
+- Added `YAML.Composer`: aliases point at anchored nodes without copying; duplicate keys and nesting beyond 512 levels are rejected by default.
+- The yaml-test-suite runner now also composes every case and compares 279/279 `in.json` files; the full suite runs leak-free under heaptrc.
+- The fuzzer now composes every input and calls every accessor (159,800 inputs in CI).
+- Added `TYAMLScanner.Skip`; the scanner reuses its text buffers.
+- Added node tree tests (94 tests in total).
+
 ### v0.3.0 - Parser and Conformance (unreleased)
 
 - Added `YAML.Parser`: the streaming event API (`TYAMLParser`, `TYAMLEvent`) with `Next` and `Peek`, plus `YAMLEventToText` and `YAMLEventsToText` in the yaml-test-suite notation.

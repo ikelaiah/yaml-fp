@@ -129,12 +129,16 @@ jobs:
         shell: bash
         run: |
           mkdir -p tests/conformance/lib
-          fpc -MObjFPC -Sh -Cr -Co -Ci -gl -Fusrc -FUtests/conformance/lib -FEtests/conformance tests/conformance/YAMLTestSuite.lpr
+          fpc -MObjFPC -Sh -Cr -Co -Ci -gh -gl -Fusrc -FUtests/conformance/lib -FEtests/conformance tests/conformance/YAMLTestSuite.lpr
           exe=./tests/conformance/YAMLTestSuite
           if [ "$RUNNER_OS" = Windows ]; then exe=./tests/conformance/YAMLTestSuite.exe; fi
-          "$exe" tests/conformance/yaml-test-suite tests/conformance/known-failures.txt
+          set -o pipefail
+          "$exe" tests/conformance/yaml-test-suite tests/conformance/known-failures.txt 2>&1 | tee conformance.log
+          if grep --quiet "unfreed memory blocks" conformance.log; then
+            grep --quiet --extended-regexp "^0 unfreed memory blocks" conformance.log
+          fi
 
-      - name: Fuzz the scanner and parser
+      - name: Fuzz the scanner, parser and composer
         shell: bash
         run: |
           mkdir -p tests/fuzz/lib

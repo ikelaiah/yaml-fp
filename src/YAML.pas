@@ -1,15 +1,17 @@
 { YAML.pas
   The one unit most programs need: `uses YAML;`
 
-  Status: milestone M2 (reader, scanner, parser). The document tree and
-  emitting are not implemented yet; see docs/Roadmap.md. For the streaming
+  Status: milestone M3 (reader, scanner, parser, composer, resolver).
+  Emitting is not implemented yet; see docs/Roadmap.md. For the streaming
   event API, add `uses YAML.Parser`.
 
   Follows the YAML 1.2.2 specification. Unit layout:
-    YAML.Types     positions, scalar styles, exceptions (node classes from M3)
+    YAML.Types     positions, styles, exceptions, options, node tree
     YAML.Reader    bytes -> validated UTF-8 (BOM, UTF-16/32 detection)
     YAML.Scanner   text -> tokens
     YAML.Parser    tokens -> events (streaming API)
+    YAML.Composer  events -> documents
+    YAML.Resolver  scalar text -> null, boolean, integer, float or string
 }
 unit YAML;
 
@@ -18,11 +20,11 @@ unit YAML;
 interface
 
 uses
-  YAML.Types;
+  Classes, YAML.Types;
 
 const
   { yaml-fp release, kept in step with packages/lazarus/yaml_fp.lpk }
-  YAMLFPVersion = '0.3.0';
+  YAMLFPVersion = '0.4.0';
   { The YAML specification version yaml-fp follows }
   YAMLSpecVersion = '1.2.2';
 
@@ -30,12 +32,197 @@ type
   { Re-exported types }
   TYAMLMark = YAML.Types.TYAMLMark;
   TYAMLScalarStyle = YAML.Types.TYAMLScalarStyle;
+  TYAMLSchema = YAML.Types.TYAMLSchema;
+  TYAMLNodeKind = YAML.Types.TYAMLNodeKind;
+  TYAMLScalarKind = YAML.Types.TYAMLScalarKind;
+  TYAMLParseOptions = YAML.Types.TYAMLParseOptions;
+  TYAMLTagDirective = YAML.Types.TYAMLTagDirective;
+  TYAMLTagDirectives = YAML.Types.TYAMLTagDirectives;
+  TYAMLNode = YAML.Types.TYAMLNode;
+  TYAMLScalar = YAML.Types.TYAMLScalar;
+  TYAMLSequence = YAML.Types.TYAMLSequence;
+  TYAMLMapping = YAML.Types.TYAMLMapping;
+  TYAMLAlias = YAML.Types.TYAMLAlias;
+  TYAMLPair = YAML.Types.TYAMLPair;
+  TYAMLDocument = YAML.Types.TYAMLDocument;
+  TYAMLStream = YAML.Types.TYAMLStream;
 
   { Re-exported exceptions }
   EYAMLException = YAML.Types.EYAMLException;
   EYAMLParserException = YAML.Types.EYAMLParserException;
   EYAMLEmitterException = YAML.Types.EYAMLEmitterException;
 
+const
+  { Re-exported enumeration values }
+  yssPlain = YAML.Types.yssPlain;
+  yssSingleQuoted = YAML.Types.yssSingleQuoted;
+  yssDoubleQuoted = YAML.Types.yssDoubleQuoted;
+  yssLiteral = YAML.Types.yssLiteral;
+  yssFolded = YAML.Types.yssFolded;
+  ysCore = YAML.Types.ysCore;
+  ysJSON = YAML.Types.ysJSON;
+  ysFailsafe = YAML.Types.ysFailsafe;
+  ynkScalar = YAML.Types.ynkScalar;
+  ynkSequence = YAML.Types.ynkSequence;
+  ynkMapping = YAML.Types.ynkMapping;
+  ynkAlias = YAML.Types.ynkAlias;
+  yskNull = YAML.Types.yskNull;
+  yskBoolean = YAML.Types.yskBoolean;
+  yskInteger = YAML.Types.yskInteger;
+  yskFloat = YAML.Types.yskFloat;
+  yskString = YAML.Types.yskString;
+
+  { Re-exported tag constants }
+  YAMLTagPrefix = YAML.Types.YAMLTagPrefix;
+  YAMLTagNull = YAML.Types.YAMLTagNull;
+  YAMLTagBool = YAML.Types.YAMLTagBool;
+  YAMLTagInt = YAML.Types.YAMLTagInt;
+  YAMLTagFloat = YAML.Types.YAMLTagFloat;
+  YAMLTagStr = YAML.Types.YAMLTagStr;
+  YAMLTagSeq = YAML.Types.YAMLTagSeq;
+  YAMLTagMap = YAML.Types.YAMLTagMap;
+
+{ The default parse options: Core schema, MaxDepth 512, no duplicate keys
+  @returns The options record }
+function DefaultYAMLParseOptions: TYAMLParseOptions;
+
+{ Parses a single-document YAML text. An empty text gives a document whose root is null
+  @param AText The YAML text; UTF-8, UTF-16 or UTF-32, with or without a byte order mark
+  @returns The document; the caller frees it, which frees the whole tree
+  @raises EYAMLParserException on invalid YAML or more than one document }
+function ParseYAML(const AText: RawByteString): TYAMLDocument; overload;
+{ Parses a single-document YAML text with options
+  @param AText The YAML text
+  @param AOptions Schema and limits
+  @returns The document; the caller frees it
+  @raises EYAMLParserException on invalid YAML or more than one document }
+function ParseYAML(const AText: RawByteString; const AOptions: TYAMLParseOptions): TYAMLDocument; overload;
+
+{ Parses a single-document YAML file
+  @param AFileName The file
+  @returns The document; the caller frees it
+  @raises EFOpenError if the file cannot be opened
+  @raises EYAMLParserException on invalid YAML or more than one document }
+function ParseYAMLFromFile(const AFileName: string): TYAMLDocument; overload;
+function ParseYAMLFromFile(const AFileName: string; const AOptions: TYAMLParseOptions): TYAMLDocument; overload;
+
+{ Parses a single YAML document from the rest of a stream
+  @param AStream The source; read from its current position to the end
+  @returns The document; the caller frees it
+  @raises EYAMLParserException on invalid YAML or more than one document }
+function ParseYAMLFromStream(AStream: TStream): TYAMLDocument; overload;
+function ParseYAMLFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLDocument; overload;
+
+{ Parses every document of a YAML text ('---' separated)
+  @param AText The YAML text
+  @returns The documents (none for an empty text); the caller frees the stream
+  @raises EYAMLParserException on invalid YAML }
+function ParseYAMLAll(const AText: RawByteString): TYAMLStream; overload;
+function ParseYAMLAll(const AText: RawByteString; const AOptions: TYAMLParseOptions): TYAMLStream; overload;
+
+{ Parses every document of a YAML file
+  @raises EFOpenError if the file cannot be opened
+  @raises EYAMLParserException on invalid YAML }
+function ParseYAMLAllFromFile(const AFileName: string): TYAMLStream; overload;
+function ParseYAMLAllFromFile(const AFileName: string; const AOptions: TYAMLParseOptions): TYAMLStream; overload;
+
+{ Parses every document from the rest of a stream
+  @raises EYAMLParserException on invalid YAML }
+function ParseYAMLAllFromStream(AStream: TStream): TYAMLStream; overload;
+function ParseYAMLAllFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLStream; overload;
+
 implementation
+
+uses
+  SysUtils, YAML.Composer;
+
+function ReadAll(AStream: TStream): RawByteString;
+var
+  Size: Int64;
+begin
+  Result := '';
+  Size := AStream.Size - AStream.Position;
+  if Size <= 0 then
+    Exit;
+  SetLength(Result, Size);
+  AStream.ReadBuffer(Result[1], Size);
+end;
+
+function ReadFile(const AFileName: string): RawByteString;
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite);
+  try
+    Result := ReadAll(Stream);
+  finally
+    Stream.Free;
+  end;
+end;
+
+function DefaultYAMLParseOptions: TYAMLParseOptions;
+begin
+  Result := YAML.Types.DefaultYAMLParseOptions;
+end;
+
+function ParseYAML(const AText: RawByteString): TYAMLDocument;
+begin
+  Result := ComposeYAML(AText, DefaultYAMLParseOptions);
+end;
+
+function ParseYAML(const AText: RawByteString; const AOptions: TYAMLParseOptions): TYAMLDocument;
+begin
+  Result := ComposeYAML(AText, AOptions);
+end;
+
+function ParseYAMLFromFile(const AFileName: string): TYAMLDocument;
+begin
+  Result := ComposeYAML(ReadFile(AFileName), DefaultYAMLParseOptions);
+end;
+
+function ParseYAMLFromFile(const AFileName: string; const AOptions: TYAMLParseOptions): TYAMLDocument;
+begin
+  Result := ComposeYAML(ReadFile(AFileName), AOptions);
+end;
+
+function ParseYAMLFromStream(AStream: TStream): TYAMLDocument;
+begin
+  Result := ComposeYAML(ReadAll(AStream), DefaultYAMLParseOptions);
+end;
+
+function ParseYAMLFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLDocument;
+begin
+  Result := ComposeYAML(ReadAll(AStream), AOptions);
+end;
+
+function ParseYAMLAll(const AText: RawByteString): TYAMLStream;
+begin
+  Result := ComposeYAMLAll(AText, DefaultYAMLParseOptions);
+end;
+
+function ParseYAMLAll(const AText: RawByteString; const AOptions: TYAMLParseOptions): TYAMLStream;
+begin
+  Result := ComposeYAMLAll(AText, AOptions);
+end;
+
+function ParseYAMLAllFromFile(const AFileName: string): TYAMLStream;
+begin
+  Result := ComposeYAMLAll(ReadFile(AFileName), DefaultYAMLParseOptions);
+end;
+
+function ParseYAMLAllFromFile(const AFileName: string; const AOptions: TYAMLParseOptions): TYAMLStream;
+begin
+  Result := ComposeYAMLAll(ReadFile(AFileName), AOptions);
+end;
+
+function ParseYAMLAllFromStream(AStream: TStream): TYAMLStream;
+begin
+  Result := ComposeYAMLAll(ReadAll(AStream), DefaultYAMLParseOptions);
+end;
+
+function ParseYAMLAllFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLStream;
+begin
+  Result := ComposeYAMLAll(ReadAll(AStream), AOptions);
+end;
 
 end.

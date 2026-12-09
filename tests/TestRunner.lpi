@@ -112,6 +112,11 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestCaseParser"/>
       </Unit>
+      <Unit>
+        <Filename Value="TestCaseComposer.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestCaseComposer"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

@@ -1,9 +1,10 @@
 program FuzzParser;
 
-{ Feeds every prefix of a small corpus, plus random mutations, to the scanner
-  and the parser. Each input must parse or raise EYAMLParserException: no other
-  exception, no runaway token or event stream. Build with range and overflow
-  checks and heaptrc.
+{ Feeds every prefix of a small corpus, plus random mutations, to the scanner,
+  parser and composer, then calls every accessor on the resulting nodes. Each
+  input must parse or raise EYAMLParserException: no other exception, no
+  runaway token or event stream. Build with range and overflow checks and
+  heaptrc.
 
   Usage: FuzzParser [suite-dir]
   With a yaml-test-suite checkout, every prefix of every in.yaml and random
@@ -13,10 +14,10 @@ program FuzzParser;
 {$R+}{$Q+}
 
 uses
-  SysUtils, Classes, YAML.Types, YAML.Scanner, YAML.Parser;
+  SysUtils, Classes, YAML.Types, YAML.Scanner, YAML.Parser, YAML.Composer;
 
 const
-  Corpus: array[0..17] of string = (
+  Corpus: array[0..19] of string = (
     'a: 1'#10'b:'#10'  c: 2'#10'd: 3',
     'key:'#10'- a'#10'- b',
     '%YAML 1.2'#10'%TAG !e! tag:example.com,2000:'#10'---'#10'!e!foo bar',
@@ -34,7 +35,11 @@ const
     #9'[a,'#10#9'b]'#10,
     'a: b # c'#10'# d'#10'e: "f"'#9'# g',
     '%FOO bar'#10'---'#10'scalar'#10'%YAML 1.2',
-    'a:'#13#10'  - b'#13#10'  - "c'#13#10'    d"'#13#10
+    'a:'#13#10'  - b'#13#10'  - "c'#13#10'    d"'#13#10,
+    'k1: 1'#10'k2: 0x1F'#10'k3: 0o17'#10'k4: -.inf'#10'k5: .nan'#10'k6: true'#10'k7: ~'#10'k8: 1e3'#10
+      + 'k9: &a [1, 2]'#10'k10: *a'#10'k11: x'#10'k12: y'#10'k13: z'#10'k14: "q"'#10'k15: 9223372036854775808'#10
+      + 'k16: 16'#10'k17: 17'#10'k18: 18'#10'k19: k1'#10,
+    '--- !!map'#10'? !!str a'#10': !!int 12'#10'b: !local {c: &r [*r]}'#10'd: ! 1'#10
   );
   Specials: string = ' :-?#[]{},&*!|>''"%@`'#9#10#13'\.';
 
@@ -99,11 +104,61 @@ begin
   end;
 end;
 
+{ Calls every accessor on every node; aliases are not followed into, so cycles end }
+procedure Walk(ANode: TYAMLNode; ADepth: Integer);
+var
+  I: Integer;
+  Map: TYAMLMapping;
+begin
+  if (ANode = nil) or (ADepth > 1000) then
+    Exit;
+  try ANode.AsString; except on E: EYAMLException do ; end;
+  try ANode.AsInteger; except on E: EYAMLException do ; end;
+  try ANode.AsFloat; except on E: EYAMLException do ; end;
+  try ANode.AsBoolean; except on E: EYAMLException do ; end;
+  ANode.ResolvedTag;
+  ANode.IsNull;
+  if ANode is TYAMLSequence then
+    for I := 0 to TYAMLSequence(ANode).Count - 1 do
+      Walk(TYAMLSequence(ANode)[I], ADepth + 1)
+  else if ANode is TYAMLMapping then
+  begin
+    Map := TYAMLMapping(ANode);
+    for I := 0 to Map.Count - 1 do
+    begin
+      Map.FindPath([Map.KeyText[I]]);
+      Walk(Map.Keys[I], ADepth + 1);
+      Walk(Map.Values[I], ADepth + 1);
+    end;
+  end;
+end;
+
+procedure Compose(const AInput: string);
+var
+  Stream: TYAMLStream;
+  I: Integer;
+begin
+  try
+    Stream := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
+    try
+      for I := 0 to Stream.Count - 1 do
+        Walk(Stream[I].Root, 0);
+    finally
+      Stream.Free;
+    end;
+  except
+    on E: EYAMLParserException do ;
+    on E: Exception do
+      Crash('composer', E, AInput);
+  end;
+end;
+
 procedure Run(const AInput: string);
 begin
   Inc(Runs);
   Scan(AInput);
   Parse(AInput);
+  Compose(AInput);
 end;
 
 function Mutate(const AInput: string): string;

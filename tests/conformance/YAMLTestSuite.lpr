@@ -1,11 +1,13 @@
 program YAMLTestSuite;
 
-{ Runs the yaml-test-suite event cases against YAML.Parser.
+{ Runs the yaml-test-suite cases against yaml-fp.
 
   Usage: YAMLTestSuite <suite-dir> [known-failures.txt] [--verbose]
 
   - A case with an `error` file passes when parsing raises EYAMLParserException.
-  - Any other case passes when the events match `test.event` exactly.
+  - Any other case passes when its events match `test.event` exactly, it
+    composes into documents without error, and, when it has `in.json`, the
+    documents equal those JSON values.
   - IDs listed in known-failures.txt may fail; a listed case that passes is
     reported so the list stays honest.
   Exit code 0 when every unlisted case passes and no listed case passes. }
@@ -13,12 +15,396 @@ program YAMLTestSuite;
 {$mode objfpc}{$H+}{$J-}
 
 uses
-  SysUtils, Classes, YAML.Types, YAML.Parser;
+  SysUtils, Classes, Math, YAML.Types, YAML.Parser, YAML.Composer;
+
+{ ---- Minimal JSON reader for in.json (several values may follow each other) ---- }
+
+type
+  TJSONKind = (jkNull, jkBool, jkNumber, jkString, jkArray, jkObject);
+
+  TJValue = class
+  public
+    Kind: TJSONKind;
+    Text: string;               // bool: true/false; number: as written; string: decoded
+    Items: array of TJValue;    // array items or object values
+    Keys: array of string;      // object keys
+    destructor Destroy; override;
+  end;
+
+  EJSON = class(Exception);
+
+  TJReader = class
+  private
+    FText: string;
+    FPos: Integer;
+    procedure SkipSpace;
+    function Peek: Char;
+    procedure Expect(AChar: Char);
+    function ReadString: string;
+    function ReadValue: TJValue;
+  public
+    constructor Create(const AText: string);
+    { Next value, or nil at the end }
+    function Next: TJValue;
+  end;
+
+destructor TJValue.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Items) do
+    Items[I].Free;
+  inherited Destroy;
+end;
+
+constructor TJReader.Create(const AText: string);
+begin
+  inherited Create;
+  FText := AText;
+  FPos := 1;
+end;
+
+procedure TJReader.SkipSpace;
+begin
+  while (FPos <= Length(FText)) and (FText[FPos] in [' ', #9, #10, #13]) do
+    Inc(FPos);
+end;
+
+function TJReader.Peek: Char;
+begin
+  SkipSpace;
+  if FPos > Length(FText) then
+    Result := #0
+  else
+    Result := FText[FPos];
+end;
+
+procedure TJReader.Expect(AChar: Char);
+begin
+  if Peek <> AChar then
+    raise EJSON.CreateFmt('JSON: expected %s at %d', [AChar, FPos]);
+  Inc(FPos);
+end;
+
+procedure AddUTF8(var AText: string; ACode: Cardinal);
+begin
+  if ACode < $80 then
+    AText := AText + Chr(ACode)
+  else if ACode < $800 then
+    AText := AText + Chr($C0 or (ACode shr 6)) + Chr($80 or (ACode and $3F))
+  else if ACode < $10000 then
+    AText := AText + Chr($E0 or (ACode shr 12)) + Chr($80 or ((ACode shr 6) and $3F))
+      + Chr($80 or (ACode and $3F))
+  else
+    AText := AText + Chr($F0 or (ACode shr 18)) + Chr($80 or ((ACode shr 12) and $3F))
+      + Chr($80 or ((ACode shr 6) and $3F)) + Chr($80 or (ACode and $3F));
+end;
+
+function TJReader.ReadString: string;
+var
+  Code, Low: Cardinal;
+begin
+  Result := '';
+  Expect('"');
+  while True do
+  begin
+    if FPos > Length(FText) then
+      raise EJSON.Create('JSON: unterminated string');
+    case FText[FPos] of
+      '"':
+        begin
+          Inc(FPos);
+          Exit;
+        end;
+      '\':
+        begin
+          Inc(FPos);
+          case FText[FPos] of
+            '"', '\', '/': Result := Result + FText[FPos];
+            'b': Result := Result + #8;
+            'f': Result := Result + #12;
+            'n': Result := Result + #10;
+            'r': Result := Result + #13;
+            't': Result := Result + #9;
+            'u':
+              begin
+                Code := StrToInt('$' + Copy(FText, FPos + 1, 4));
+                Inc(FPos, 4);
+                if (Code >= $D800) and (Code < $DC00) and (Copy(FText, FPos + 1, 2) = '\u') then
+                begin
+                  Low := StrToInt('$' + Copy(FText, FPos + 3, 4));
+                  Inc(FPos, 6);
+                  Code := $10000 + ((Code - $D800) shl 10) + (Low - $DC00);
+                end;
+                AddUTF8(Result, Code);
+              end;
+          else
+            raise EJSON.Create('JSON: bad escape');
+          end;
+          Inc(FPos);
+        end;
+    else
+      Result := Result + FText[FPos];
+      Inc(FPos);
+    end;
+  end;
+end;
+
+function TJReader.ReadValue: TJValue;
+var
+  Start: Integer;
+begin
+  Result := TJValue.Create;
+  try
+    case Peek of
+      '{':
+        begin
+          Result.Kind := jkObject;
+          Inc(FPos);
+          if Peek <> '}' then
+            repeat
+              SetLength(Result.Keys, Length(Result.Keys) + 1);
+              Result.Keys[High(Result.Keys)] := ReadString;
+              Expect(':');
+              SetLength(Result.Items, Length(Result.Items) + 1);
+              Result.Items[High(Result.Items)] := ReadValue();
+              if Peek = ',' then
+                Inc(FPos)
+              else
+                Break;
+            until False;
+          Expect('}');
+        end;
+      '[':
+        begin
+          Result.Kind := jkArray;
+          Inc(FPos);
+          if Peek <> ']' then
+            repeat
+              SetLength(Result.Items, Length(Result.Items) + 1);
+              Result.Items[High(Result.Items)] := ReadValue();
+              if Peek = ',' then
+                Inc(FPos)
+              else
+                Break;
+            until False;
+          Expect(']');
+        end;
+      '"':
+        begin
+          Result.Kind := jkString;
+          Result.Text := ReadString;
+        end;
+      't', 'f', 'n':
+        begin
+          if Copy(FText, FPos, 4) = 'true' then
+          begin
+            Result.Kind := jkBool;
+            Result.Text := 'true';
+            Inc(FPos, 4);
+          end
+          else if Copy(FText, FPos, 5) = 'false' then
+          begin
+            Result.Kind := jkBool;
+            Result.Text := 'false';
+            Inc(FPos, 5);
+          end
+          else if Copy(FText, FPos, 4) = 'null' then
+          begin
+            Result.Kind := jkNull;
+            Inc(FPos, 4);
+          end
+          else
+            raise EJSON.Create('JSON: bad literal');
+        end;
+    else
+      Result.Kind := jkNumber;
+      Start := FPos;
+      while (FPos <= Length(FText)) and (FText[FPos] in ['-', '+', '.', 'e', 'E', '0'..'9']) do
+        Inc(FPos);
+      if FPos = Start then
+        raise EJSON.CreateFmt('JSON: unexpected character at %d', [FPos]);
+      Result.Text := Copy(FText, Start, FPos - Start);
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function TJReader.Next: TJValue;
+begin
+  if Peek = #0 then
+    Result := nil
+  else
+    Result := ReadValue;
+end;
+
+{ ---- Tree vs JSON comparison ---- }
+
+function Describe(ANode: TYAMLNode): string;
+begin
+  case ANode.Kind of
+    ynkScalar: Result := Format('scalar %d "%s"', [Ord(TYAMLScalar(ANode).ScalarKind), TYAMLScalar(ANode).Value]);
+    ynkSequence: Result := Format('sequence of %d', [TYAMLSequence(ANode).Count]);
+    ynkMapping: Result := Format('mapping of %d', [TYAMLMapping(ANode).Count]);
+  else
+    Result := 'alias';
+  end;
+end;
+
+function SameNumber(ANode: TYAMLScalar; const AText: string): Boolean;
+var
+  JInt: Int64;
+  JFloat, NFloat: Double;
+  Code: Integer;
+begin
+  Result := False;
+  if not (ANode.ScalarKind in [yskInteger, yskFloat]) then
+    Exit;
+  if (ANode.ScalarKind = yskInteger) and (LastDelimiter('.eE', AText) = 0)
+    and TryStrToInt64(AText, JInt) then
+    Exit(ANode.AsInteger = JInt);
+  Val(AText, JFloat, Code);
+  if Code <> 0 then
+    Exit;
+  NFloat := ANode.AsFloat;
+  Result := (NFloat = JFloat) or (Abs(NFloat - JFloat) <= 1e-12 * Max(Abs(NFloat), Abs(JFloat)));
+end;
+
+function SameValue(ANode: TYAMLNode; AValue: TJValue; ADepth: Integer; out AWhy: string): Boolean;
+var
+  I, Index: Integer;
+  Seq: TYAMLSequence;
+  Map: TYAMLMapping;
+  Scalar: TYAMLScalar;
+begin
+  AWhy := '';
+  if ADepth > 200 then
+  begin
+    AWhy := 'too deep (recursive alias?)';
+    Exit(False);
+  end;
+  ANode := ANode.Resolved;
+  Result := False;
+  case AValue.Kind of
+    jkNull, jkBool, jkNumber, jkString:
+      begin
+        if not (ANode is TYAMLScalar) then
+        begin
+          AWhy := 'expected a scalar, got ' + Describe(ANode);
+          Exit;
+        end;
+        Scalar := TYAMLScalar(ANode);
+        case AValue.Kind of
+          jkNull: Result := Scalar.ScalarKind = yskNull;
+          jkBool: Result := (Scalar.ScalarKind = yskBoolean) and (Scalar.AsBoolean = (AValue.Text = 'true'));
+          jkNumber: Result := SameNumber(Scalar, AValue.Text);
+          jkString: Result := (Scalar.ScalarKind = yskString) and (Scalar.Value = AValue.Text);
+        end;
+        if not Result then
+          AWhy := Format('expected JSON %d "%s", got %s', [Ord(AValue.Kind), AValue.Text, Describe(ANode)]);
+      end;
+    jkArray:
+      begin
+        if not (ANode is TYAMLSequence) then
+        begin
+          AWhy := 'expected a sequence, got ' + Describe(ANode);
+          Exit;
+        end;
+        Seq := TYAMLSequence(ANode);
+        if Seq.Count <> Length(AValue.Items) then
+        begin
+          AWhy := Format('expected %d items, got %d', [Length(AValue.Items), Seq.Count]);
+          Exit;
+        end;
+        for I := 0 to Seq.Count - 1 do
+          if not SameValue(Seq[I], AValue.Items[I], ADepth + 1, AWhy) then
+          begin
+            AWhy := Format('[%d] %s', [I, AWhy]);
+            Exit;
+          end;
+        Result := True;
+      end;
+    jkObject:
+      begin
+        if not (ANode is TYAMLMapping) then
+        begin
+          AWhy := 'expected a mapping, got ' + Describe(ANode);
+          Exit;
+        end;
+        Map := TYAMLMapping(ANode);
+        if Map.Count <> Length(AValue.Keys) then
+        begin
+          AWhy := Format('expected %d pairs, got %d', [Length(AValue.Keys), Map.Count]);
+          Exit;
+        end;
+        for I := 0 to High(AValue.Keys) do
+        begin
+          Index := Map.IndexOf(AValue.Keys[I]);
+          if Index < 0 then
+          begin
+            AWhy := Format('key "%s" missing', [AValue.Keys[I]]);
+            Exit;
+          end;
+          if not SameValue(Map.Values[Index], AValue.Items[I], ADepth + 1, AWhy) then
+          begin
+            AWhy := Format('.%s %s', [AValue.Keys[I], AWhy]);
+            Exit;
+          end;
+        end;
+        Result := True;
+      end;
+  end;
+end;
+
+function CompareJSON(AStream: TYAMLStream; const AJSON: string; out AWhy: string): Boolean;
+var
+  Reader: TJReader;
+  Value: TJValue;
+  Index: Integer;
+begin
+  Result := True;
+  AWhy := '';
+  Index := 0;
+  Reader := TJReader.Create(AJSON);
+  try
+    repeat
+      Value := Reader.Next;
+      if Value = nil then
+        Break;
+      try
+        if Index >= AStream.Count then
+        begin
+          AWhy := Format('expected more than %d documents', [AStream.Count]);
+          Exit(False);
+        end;
+        if not SameValue(AStream[Index].Root, Value, 0, AWhy) then
+        begin
+          AWhy := Format('document %d: %s', [Index + 1, AWhy]);
+          Exit(False);
+        end;
+      finally
+        Value.Free;
+      end;
+      Inc(Index);
+    until False;
+    if Index <> AStream.Count then
+    begin
+      AWhy := Format('expected %d documents, got %d', [Index, AStream.Count]);
+      Result := False;
+    end;
+  finally
+    Reader.Free;
+  end;
+end;
+
+{ ---- Runner ---- }
 
 var
   Known, Report: TStringList;
   Verbose: Boolean;
-  ValidTotal, ValidPassed, ErrorTotal, ErrorPassed: Integer;
+  ValidTotal, ValidPassed, ErrorTotal, ErrorPassed, JSONTotal, JSONPassed: Integer;
   Unexpected, NowPassing, KnownFailing: Integer;
 
 function ReadBytes(const AFileName: string): RawByteString;
@@ -69,43 +455,117 @@ begin
   end;
 end;
 
-procedure RunCase(const ADir, AId: string);
+{ Events must match test.event, or parsing must fail for error cases }
+function CheckEvents(const ADir: string; const AInput: RawByteString; AIsError: Boolean;
+  out ADetail: string): Boolean;
 var
-  Input: RawByteString;
-  Expected, Actual, Detail: string;
-  IsError, Ok: Boolean;
+  Expected, Actual: string;
 begin
-  Input := ReadBytes(ADir + 'in.yaml');
-  IsError := FileExists(ADir + 'error');
-  Detail := '';
+  ADetail := '';
+  Expected := '';
   Actual := '';
   try
-    Actual := YAMLEventsToText(Input);
-    if IsError then
+    Actual := YAMLEventsToText(AInput);
+    if AIsError then
     begin
-      Ok := False;
-      Detail := 'accepted invalid YAML';
-    end
-    else
+      ADetail := 'accepted invalid YAML';
+      Exit(False);
+    end;
+    Expected := StringReplace(ReadBytes(ADir + 'test.event'), #13#10, #10, [rfReplaceAll]);
+    Result := Actual = Expected;
+    if not Result then
     begin
-      Expected := StringReplace(ReadBytes(ADir + 'test.event'), #13#10, #10, [rfReplaceAll]);
-      Ok := Actual = Expected;
-      if not Ok then
-        Detail := FirstDifference(Expected, Actual);
+      ADetail := 'events: ' + FirstDifference(Expected, Actual);
+      if Verbose then
+        ADetail := ADetail + LineEnding + '  input:    ' + Visible(AInput)
+          + LineEnding + '  expected: ' + Visible(Expected)
+          + LineEnding + '  actual:   ' + Visible(Actual);
     end;
   except
     on E: EYAMLParserException do
     begin
-      Ok := IsError;
-      if not Ok then
-        Detail := 'rejected: ' + E.Message;
-    end;
-    on E: Exception do
-    begin
-      Ok := False;
-      Detail := 'CRASH ' + E.ClassName + ': ' + E.Message;
+      Result := AIsError;
+      if not Result then
+        ADetail := 'rejected: ' + E.Message;
     end;
   end;
+end;
+
+{ Valid cases must compose; with in.json, the documents must equal the JSON values.
+  Error cases must fail to compose too. }
+function CheckDocuments(const ADir: string; const AInput: RawByteString; AIsError: Boolean;
+  out ADetail: string; out AHasJSON: Boolean): Boolean;
+var
+  Stream: TYAMLStream;
+  Why: string;
+begin
+  ADetail := '';
+  AHasJSON := (not AIsError) and FileExists(ADir + 'in.json');
+  try
+    Stream := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
+  except
+    on E: EYAMLParserException do
+    begin
+      Result := AIsError;
+      if not Result then
+        ADetail := 'compose rejected: ' + E.Message;
+      Exit;
+    end;
+  end;
+  try
+    if AIsError then
+    begin
+      ADetail := 'composed invalid YAML';
+      Exit(False);
+    end;
+    Result := True;
+    if AHasJSON then
+    begin
+      Result := CompareJSON(Stream, ReadBytes(ADir + 'in.json'), Why);
+      if not Result then
+        ADetail := 'json: ' + Why;
+    end;
+  finally
+    Stream.Free;
+  end;
+end;
+
+procedure RunCase(const ADir, AId: string);
+var
+  Input: RawByteString;
+  Detail, DocDetail: string;
+  IsError, Ok, DocsOk, HasJSON: Boolean;
+begin
+  Input := ReadBytes(ADir + 'in.yaml');
+  IsError := FileExists(ADir + 'error');
+  try
+    Ok := CheckEvents(ADir, Input, IsError, Detail);
+    DocsOk := CheckDocuments(ADir, Input, IsError, DocDetail, HasJSON);
+  except
+    on E: Exception do
+    begin
+      WriteLn(StdErr, 'CRASH in ', AId, ':');
+      DumpExceptionBackTrace(StdErr);
+      Ok := False;
+      DocsOk := False;
+      HasJSON := False;
+      Detail := 'CRASH ' + E.ClassName + ': ' + E.Message;
+      DocDetail := '';
+    end;
+  end;
+  if HasJSON then
+  begin
+    Inc(JSONTotal);
+    if DocsOk then
+      Inc(JSONPassed);
+  end;
+  if not DocsOk then
+  begin
+    if Detail <> '' then
+      Detail := Detail + '; ';
+    Detail := Detail + DocDetail;
+  end;
+  Ok := Ok and DocsOk;
 
   if IsError then
   begin
@@ -134,12 +594,6 @@ begin
   begin
     Inc(Unexpected);
     Report.Add('FAIL ' + AId + ': ' + Detail);
-    if Verbose and not IsError then
-    begin
-      Report.Add('  input:    ' + Visible(Input));
-      Report.Add('  expected: ' + Visible(Expected));
-      Report.Add('  actual:   ' + Visible(Actual));
-    end;
   end;
 end;
 
@@ -234,8 +688,9 @@ begin
     for I := 0 to Report.Count - 1 do
       WriteLn(Report[I]);
     WriteLn;
-    WriteLn(Format('Valid cases:   %d/%d pass', [ValidPassed, ValidTotal]));
+    WriteLn(Format('Valid cases:   %d/%d pass (events, documents and JSON)', [ValidPassed, ValidTotal]));
     WriteLn(Format('Invalid cases: %d/%d rejected', [ErrorPassed, ErrorTotal]));
+    WriteLn(Format('JSON cases:    %d/%d match in.json', [JSONPassed, JSONTotal]));
     WriteLn(Format('Known failures: %d listed, %d still failing, %d now passing',
       [Known.Count, KnownFailing, NowPassing]));
     WriteLn(Format('Unexpected failures: %d', [Unexpected]));
