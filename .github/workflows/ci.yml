@@ -121,6 +121,15 @@ jobs:
             echo "::warning::heaptrc report not emitted by the Debug test build on $RUNNER_OS; leak gate skipped"
           fi
 
+      - name: Fuzz the scanner
+        shell: bash
+        run: |
+          mkdir -p tests/fuzz/lib
+          fpc -MObjFPC -Sh -Cr -Co -Ci -gh -gl -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzScanner.lpr
+          exe=./tests/fuzz/FuzzScanner
+          if [ "$RUNNER_OS" = Windows ]; then exe=./tests/fuzz/FuzzScanner.exe; fi
+          "$exe"
+
       - name: Build release tests from scratch
         run: lazbuild --build-all --build-mode=Release tests/TestRunner.lpi
 

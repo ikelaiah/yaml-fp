@@ -1,11 +1,13 @@
 { YAML.pas
   The one unit most programs need: `uses YAML;`
 
-  Status: milestone M0 (project scaffold). Parsing and emitting are not
-  implemented yet; see docs/Roadmap.md.
+  Status: milestone M1 (reader and scanner). Parsing into documents and
+  emitting are not implemented yet; see docs/Roadmap.md.
 
   Follows the YAML 1.2.2 specification. Unit layout:
-    YAML.Types   positions, exceptions (node classes from M3)
+    YAML.Types     positions, scalar styles, exceptions (node classes from M3)
+    YAML.Reader    bytes -> validated UTF-8 (BOM, UTF-16/32 detection)
+    YAML.Scanner   text -> tokens
 }
 unit YAML;
 
@@ -18,13 +20,14 @@ uses
 
 const
   { yaml-fp release, kept in step with packages/lazarus/yaml_fp.lpk }
-  YAMLFPVersion = '0.1.0';
+  YAMLFPVersion = '0.2.0';
   { The YAML specification version yaml-fp follows }
   YAMLSpecVersion = '1.2.2';
 
 type
   { Re-exported types }
   TYAMLMark = YAML.Types.TYAMLMark;
+  TYAMLScalarStyle = YAML.Types.TYAMLScalarStyle;
 
   { Re-exported exceptions }
   EYAMLException = YAML.Types.EYAMLException;

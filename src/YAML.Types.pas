@@ -1,10 +1,11 @@
 { YAML.Types.pas
-  Shared types for yaml-fp: input positions and exceptions.
-  Node classes arrive with the composer (milestone M3).
+  Shared types for yaml-fp: input positions, scalar styles, exceptions and
+  a text buffer. Node classes arrive with the composer (milestone M3).
 }
 unit YAML.Types;
 
 {$mode objfpc}{$H+}{$J-}
+{$modeswitch advancedrecords}
 
 interface
 
@@ -13,11 +14,47 @@ uses
 
 type
   { A position in the input.
-    Line and Column count from 1. Offset counts bytes from 0. }
+    Line and Column count from 1; Column counts characters, not bytes.
+    Offset counts bytes from 0 in the decoded UTF-8 text. }
   TYAMLMark = record
     Offset: SizeInt;
     Line: Integer;
     Column: Integer;
+  end;
+
+  { How a scalar is written }
+  TYAMLScalarStyle = (
+    yssPlain,         // value
+    yssSingleQuoted,  // 'value'
+    yssDoubleQuoted,  // "value"
+    yssLiteral,       // |
+    yssFolded         // >
+  );
+
+  { Growable UTF-8 text buffer used by the reader and scanner.
+    Call Clear before first use. Never copy a buffer: pass it by var. }
+  TYAMLTextBuffer = record
+  private
+    FData: string;
+    FLength: SizeInt;
+    procedure Grow(AExtra: SizeInt);
+  public
+    { Empties the buffer }
+    procedure Clear;
+    { Appends one byte }
+    procedure Add(AChar: Char); overload;
+    { Appends a string }
+    procedure Add(const AText: string); overload;
+    { Appends ACount bytes of ASource starting at the 1-based index AStart }
+    procedure AddBytes(const ASource: string; AStart, ACount: SizeInt);
+    { Appends a Unicode code point encoded as UTF-8 }
+    procedure AddCodePoint(ACodePoint: Cardinal);
+    { True when nothing has been added since Clear }
+    function IsEmpty: Boolean; inline;
+    { The buffer contents }
+    function Text: string;
+    { Number of bytes stored }
+    property Length: SizeInt read FLength;
   end;
 
   { Base class of every yaml-fp exception.
@@ -56,6 +93,84 @@ type
 function YAMLMark(ALine, AColumn: Integer; AOffset: SizeInt = 0): TYAMLMark;
 
 implementation
+
+{ TYAMLTextBuffer }
+
+procedure TYAMLTextBuffer.Grow(AExtra: SizeInt);
+var
+  NewSize: SizeInt;
+begin
+  if FLength + AExtra <= System.Length(FData) then
+    Exit;
+  NewSize := System.Length(FData) * 2;
+  if NewSize < 64 then
+    NewSize := 64;
+  if NewSize < FLength + AExtra then
+    NewSize := FLength + AExtra;
+  SetLength(FData, NewSize);
+end;
+
+procedure TYAMLTextBuffer.Clear;
+begin
+  FLength := 0;
+end;
+
+procedure TYAMLTextBuffer.Add(AChar: Char);
+begin
+  Grow(1);
+  Inc(FLength);
+  FData[FLength] := AChar;
+end;
+
+procedure TYAMLTextBuffer.Add(const AText: string);
+begin
+  AddBytes(AText, 1, System.Length(AText));
+end;
+
+procedure TYAMLTextBuffer.AddBytes(const ASource: string; AStart, ACount: SizeInt);
+begin
+  if ACount <= 0 then
+    Exit;
+  Grow(ACount);
+  Move(ASource[AStart], FData[FLength + 1], ACount);
+  Inc(FLength, ACount);
+end;
+
+procedure TYAMLTextBuffer.AddCodePoint(ACodePoint: Cardinal);
+begin
+  if ACodePoint < $80 then
+    Add(Chr(ACodePoint))
+  else if ACodePoint < $800 then
+  begin
+    Add(Chr($C0 or (ACodePoint shr 6)));
+    Add(Chr($80 or (ACodePoint and $3F)));
+  end
+  else if ACodePoint < $10000 then
+  begin
+    Add(Chr($E0 or (ACodePoint shr 12)));
+    Add(Chr($80 or ((ACodePoint shr 6) and $3F)));
+    Add(Chr($80 or (ACodePoint and $3F)));
+  end
+  else
+  begin
+    Add(Chr($F0 or (ACodePoint shr 18)));
+    Add(Chr($80 or ((ACodePoint shr 12) and $3F)));
+    Add(Chr($80 or ((ACodePoint shr 6) and $3F)));
+    Add(Chr($80 or (ACodePoint and $3F)));
+  end;
+end;
+
+function TYAMLTextBuffer.IsEmpty: Boolean;
+begin
+  Result := FLength = 0;
+end;
+
+function TYAMLTextBuffer.Text: string;
+begin
+  Result := Copy(FData, 1, FLength);
+end;
+
+{ Routines }
 
 function YAMLMark(ALine, AColumn: Integer; AOffset: SizeInt): TYAMLMark;
 begin

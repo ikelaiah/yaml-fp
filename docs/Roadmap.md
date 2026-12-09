@@ -101,7 +101,7 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 | # | Deliverable | Gate | Status |
 | --- | --- | --- | --- |
 | M0 | Repo scaffold: CI (Ubuntu, Windows, macOS), Lazarus package, FPCUnit runner, heaptrc leak gate, metadata script, issue/PR templates | Empty suite green on all OSes | Local gate passed; CI pending first push |
-| M1 | Reader + Scanner | Token tests for every production group in spec ch. 6–9 | Planned |
+| M1 | Reader + Scanner | Token tests for every production group in spec ch. 6–9 | Local gate passed (v0.2.0); CI pending first push |
 | M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Planned |
 | M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Planned |
 | M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Planned |

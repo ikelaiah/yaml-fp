@@ -40,3 +40,4 @@ tests/conformance/YAMLTestJSON
 
 # Conformance suite checkout
 tests/conformance/yaml-test-suite/
+tests/fuzz/FuzzScanner
