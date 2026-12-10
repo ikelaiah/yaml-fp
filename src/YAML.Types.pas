@@ -61,6 +61,12 @@ type
     MaxDepth: Integer;
     { Accept a mapping that repeats a key; default False }
     AllowDuplicateKeys: Boolean;
+    { Lookups also search mappings merged in with '<<' keys; default True.
+      The tree keeps the '<<' entries as written }
+    MergeKeys: Boolean;
+    { Largest input accepted, in bytes; default 0, no limit. Set it when the
+      input comes from outside: files and streams are checked before reading }
+    MaxInputBytes: Int64;
   end;
 
   { Options for writing YAML. Start from DefaultYAMLEmitOptions. }
@@ -115,15 +121,23 @@ type
 
   { Raised for input that is not valid YAML.
     The message ends with the position, e.g.
-    'mapping values are not allowed here at line 3, column 7'. }
+    'mapping values are not allowed here at line 3, column 7';
+    Snippet shows the line with a caret under the problem. }
   EYAMLParserException = class(EYAMLException)
   private
     FReason: string;
     FMark: TYAMLMark;
+    FSnippet: string;
   public
     { @param AReason What is wrong, without the position
-      @param AMark Where the problem was found }
-    constructor Create(const AReason: string; const AMark: TYAMLMark);
+      @param AMark Where the problem was found
+      @param ASnippet The source line and a caret, as YAMLSnippet makes them }
+    constructor Create(const AReason: string; const AMark: TYAMLMark; const ASnippet: string = '');
+    { The source line and a caret under the problem, e.g.
+        3 | port: 80: 81
+          |         ^
+      Lines are separated by LineEnding; '' for malformed input bytes }
+    property Snippet: string read FSnippet write FSnippet;
     { What is wrong, without the position }
     property Reason: string read FReason;
     { Where the problem was found }
@@ -160,6 +174,7 @@ type
     function GetAsScalar: TYAMLScalar; virtual;
     function GetAsSequence: TYAMLSequence; virtual;
     function GetAsMapping: TYAMLMapping; virtual;
+    function GetAsDateTime: TDateTime;
     { 'a string', 'an integer', 'a mapping', ... }
     function KindName: string; virtual;
     { Builds the exception for a failed conversion }
@@ -212,6 +227,29 @@ type
       @param APath The steps to the value
       @returns The mapping, or nil when missing or not a mapping }
     function GetMapping(const APath: array of const): TYAMLMapping;
+    { Looks up a scalar's text without raising
+      @param APath The steps to the value
+      @param AValue Receives the text; '' on failure
+      @returns False when the value is missing, null, a sequence or a mapping }
+    function TryGetString(const APath: array of const; out AValue: string): Boolean;
+    { Looks up an integer without raising
+      @returns False when the value is missing, null, not an integer or out of Int64 range }
+    function TryGetInteger(const APath: array of const; out AValue: Int64): Boolean;
+    { Looks up a number without raising; integers are accepted
+      @returns False when the value is missing, null or not a number }
+    function TryGetFloat(const APath: array of const; out AValue: Double): Boolean;
+    { Looks up a boolean without raising
+      @returns False when the value is missing, null or not a boolean }
+    function TryGetBoolean(const APath: array of const; out AValue: Boolean): Boolean;
+    { Looks up a timestamp (2001-12-14, 2001-12-14T21:59:43Z)
+      @param APath The steps to the value
+      @param ADefault Returned when the value is missing or null
+      @returns The time in UTC
+      @raises EYAMLException if the value is not a timestamp }
+    function GetDateTime(const APath: array of const; ADefault: TDateTime = 0): TDateTime;
+    { Looks up a timestamp without raising
+      @returns False when the value is missing, null or not a timestamp }
+    function TryGetDateTime(const APath: array of const; out AValue: TDateTime): Boolean;
 
     { Node type; ynkAlias for aliases }
     property Kind: TYAMLNodeKind read GetKind;
@@ -239,6 +277,9 @@ type
     { @raises EYAMLException unless the node is a sequence }
     property AsSequence: TYAMLSequence read GetAsSequence;
     { @raises EYAMLException unless the node is a mapping }
+    { The scalar as a timestamp (2001-12-14, 2001-12-14T21:59:43.1Z), in UTC
+      @raises EYAMLException if the node is not a timestamp }
+    property AsDateTime: TDateTime read GetAsDateTime;
     property AsMapping: TYAMLMapping read GetAsMapping;
   end;
 
@@ -344,9 +385,14 @@ type
     FValues: array of TYAMLNode;
     FCount: Integer;
     FFlow: Boolean;
+    FMergeKeys: Boolean;
+    type
+      TMappingArray = array of TYAMLMapping;
     function GetKey(AIndex: Integer): TYAMLNode;
     function GetValue(AIndex: Integer): TYAMLNode;
     function GetKeyText(AIndex: Integer): string;
+    function FindMerged(const AKey: string; var AVisited: TMappingArray;
+      var AVisitedCount: Integer): TYAMLNode;
     procedure CheckIndex(AIndex: Integer);
   protected
     function GetKind: TYAMLNodeKind; override;
@@ -371,8 +417,11 @@ type
     procedure Append(AKey, AValue: TYAMLNode);
     { @returns The index of the first scalar key with this text, or -1 }
     function IndexOf(const AKey: string): Integer;
-    { @returns The value for this key (possibly an alias), or nil }
+    { Looks up a value by key text. When MergeKeys is set and the key is not
+      here, the mappings merged in with '<<' are searched, nearest first
+      @returns The value (possibly an alias), or nil }
     function Find(const AKey: string): TYAMLNode;
+    { @returns True when Find finds the key }
     function Contains(const AKey: string): Boolean;
     { Removes and frees the pair at AIndex
       @raises EYAMLException if AIndex is out of range }
@@ -388,6 +437,9 @@ type
     property Values[AIndex: Integer]: TYAMLNode read GetValue;
     { Text of the key at AIndex, or '' when the key is a collection }
     property KeyText[AIndex: Integer]: string read GetKeyText;
+    { Find follows '<<' merge keys. Set when a '<<' key is added; the parser
+      clears it when TYAMLParseOptions.MergeKeys is False }
+    property MergeKeys: Boolean read FMergeKeys write FMergeKeys;
     { Written in flow style, with braces, rather than as a block mapping }
     property Flow: Boolean read FFlow write FFlow;
   end;
@@ -449,6 +501,13 @@ type
     function GetSequence(const APath: array of const): TYAMLSequence;
     { Same as TYAMLNode.GetMapping on the root }
     function GetMapping(const APath: array of const): TYAMLMapping;
+    { Same as TYAMLNode.TryGetString on the root; False when there is no root }
+    function TryGetString(const APath: array of const; out AValue: string): Boolean;
+    function TryGetInteger(const APath: array of const; out AValue: Int64): Boolean;
+    function TryGetFloat(const APath: array of const; out AValue: Double): Boolean;
+    function TryGetBoolean(const APath: array of const; out AValue: Boolean): Boolean;
+    function GetDateTime(const APath: array of const; ADefault: TDateTime = 0): TDateTime;
+    function TryGetDateTime(const APath: array of const; out AValue: TDateTime): Boolean;
     { The root node; assigning frees the previous root }
     property Root: TYAMLNode read FRoot write SetRoot;
     { %YAML version; 0.0 when the document had no %YAML directive }
@@ -527,6 +586,44 @@ function DefaultYAMLEmitOptions: TYAMLEmitOptions;
   @param APath Keys and indexes as passed to FindPath
   @returns The path text }
 function YAMLPathToText(const APath: array of const): string;
+
+{ True for a '<<' merge key: plain and untagged, or tagged !!merge
+  @param AKey A mapping key (aliases are followed) }
+function IsYAMLMergeKey(AKey: TYAMLNode): Boolean;
+
+{ Shows where a problem is: the source line and a caret under the column
+  @param AText The decoded UTF-8 text the mark points into
+  @param AMark The position
+  @returns Two lines separated by LineEnding, or '' when the mark is outside AText }
+function YAMLSnippet(const AText: string; const AMark: TYAMLMark): string;
+
+{ Builders. Each returns a new node that the caller owns until it is added
+  to a collection or set as a document root. }
+
+{ @returns A string scalar; the emitter writes it plain when safe, quoted when needed }
+function YAMLString(const AValue: string): TYAMLScalar;
+{ @returns An integer scalar }
+function YAMLInteger(AValue: Int64): TYAMLScalar;
+{ @returns A float scalar with the shortest text that reads back exactly: 1.5, 1e-07, .inf }
+function YAMLFloat(AValue: Double): TYAMLScalar;
+{ @returns A boolean scalar: true or false }
+function YAMLBoolean(AValue: Boolean): TYAMLScalar;
+{ @returns A null scalar, written as null }
+function YAMLNull: TYAMLScalar;
+{ @param AValue A time in UTC
+  @returns A timestamp scalar: 2001-12-14T21:59:43Z, or the date alone at midnight }
+function YAMLDateTime(AValue: TDateTime): TYAMLScalar;
+{ Builds a sequence from Pascal values and nodes
+  @param AItems Strings, integers, floats, booleans, nil (null) and nodes: [80, 'web', YAMLNull]
+  @returns The sequence; it owns the nodes passed in
+  @raises EYAMLException on a value of another type; the nodes passed in are freed }
+function YAMLSequence(const AItems: array of const): TYAMLSequence;
+{ Builds a mapping from keys and values in turn
+  @param APairs Key, value, key, value...: ['host', 'localhost', 'port', 8080]
+  @returns The mapping; it owns the nodes passed in
+  @raises EYAMLException on an odd count, a repeated key or a value of another type;
+    the nodes passed in are freed }
+function YAMLMapping(const APairs: array of const): TYAMLMapping;
 
 implementation
 
@@ -630,6 +727,8 @@ begin
   Result.Schema := ysCore;
   Result.MaxDepth := YAMLDefaultMaxDepth;
   Result.AllowDuplicateKeys := False;
+  Result.MergeKeys := True;
+  Result.MaxInputBytes := 0;
 end;
 
 function DefaultYAMLEmitOptions: TYAMLEmitOptions;
@@ -694,11 +793,77 @@ begin
     Result := '(root)';
 end;
 
-constructor EYAMLParserException.Create(const AReason: string; const AMark: TYAMLMark);
+constructor EYAMLParserException.Create(const AReason: string; const AMark: TYAMLMark;
+  const ASnippet: string);
 begin
   inherited CreateFmt('%s at line %d, column %d', [AReason, AMark.Line, AMark.Column]);
   FReason := AReason;
   FMark := AMark;
+  FSnippet := ASnippet;
+end;
+
+function YAMLSnippet(const AText: string; const AMark: TYAMLMark): string;
+const
+  Before = 40;  // characters kept before the caret on a long line
+  Width = 100;  // bytes shown at most
+var
+  LineStart, LineEnd, Start, Stop, I: SizeInt;
+  Gutter, Pad, Head, Tail: string;
+begin
+  if (AMark.Line <= 0) or (AMark.Offset < 0) or (AMark.Offset > Length(AText)) then
+    Exit('');
+  { The line around the offset; offsets are 0-based }
+  LineStart := AMark.Offset;
+  while (LineStart > 0) and not (AText[LineStart] in [#10, #13]) do
+    Dec(LineStart);
+  LineEnd := AMark.Offset;
+  while (LineEnd < Length(AText)) and not (AText[LineEnd + 1] in [#10, #13]) do
+    Inc(LineEnd);
+
+  { A window on long lines, cut at character boundaries }
+  Start := LineStart;
+  Head := '';
+  if AMark.Column > Before + 20 then
+  begin
+    Start := AMark.Offset - Before;
+    while (Start < AMark.Offset) and ((Ord(AText[Start + 1]) and $C0) = $80) do
+      Inc(Start);
+    Head := '...';
+  end;
+  Stop := LineEnd;
+  Tail := '';
+  if Stop - Start > Width then
+  begin
+    Stop := Start + Width;
+    if Stop < AMark.Offset then
+      Stop := AMark.Offset;
+    while (Stop < LineEnd) and ((Ord(AText[Stop + 1]) and $C0) = $80) do
+      Inc(Stop);
+    if Stop < LineEnd then
+      Tail := '...';
+  end;
+
+  { The caret line repeats tabs so the caret lines up }
+  Pad := StringOfChar(' ', Length(Head));
+  for I := Start + 1 to AMark.Offset do
+    if AText[I] = #9 then
+      Pad := Pad + #9
+    else if (Ord(AText[I]) and $C0) <> $80 then
+      Pad := Pad + ' ';
+
+  Gutter := IntToStr(AMark.Line);
+  Result := ' ' + Gutter + ' | ' + Head + Copy(AText, Start + 1, Stop - Start) + Tail + LineEnding +
+    ' ' + StringOfChar(' ', Length(Gutter)) + ' | ' + Pad + '^';
+end;
+
+function IsYAMLMergeKey(AKey: TYAMLNode): Boolean;
+var
+  Key: TYAMLNode;
+begin
+  Key := AKey.Resolved;
+  Result := (Key is TYAMLScalar) and (TYAMLScalar(Key).Value = '<<') and
+    ((Key.Tag = YAMLTagPrefix + 'merge') or
+     ((Key.Tag = '') and (TYAMLScalar(Key).Style in [yssPlain, yssAny])));
 end;
 
 { TYAMLNode }
@@ -898,6 +1063,109 @@ begin
     Result := TYAMLMapping(Node)
   else
     Result := nil;
+end;
+
+{ The non-null scalar at the path, or nil }
+function ScalarAt(ANode: TYAMLNode; const APath: array of const): TYAMLScalar;
+var
+  Node: TYAMLNode;
+begin
+  Node := ANode.FindPath(APath);
+  if (Node is TYAMLScalar) and not Node.IsNull then
+    Result := TYAMLScalar(Node)
+  else
+    Result := nil;
+end;
+
+function TYAMLNode.TryGetString(const APath: array of const; out AValue: string): Boolean;
+var
+  Scalar: TYAMLScalar;
+begin
+  AValue := '';
+  Scalar := ScalarAt(Self, APath);
+  Result := Scalar <> nil;
+  if Result then
+    AValue := Scalar.Value;
+end;
+
+function TYAMLNode.TryGetInteger(const APath: array of const; out AValue: Int64): Boolean;
+var
+  Scalar: TYAMLScalar;
+begin
+  AValue := 0;
+  Scalar := ScalarAt(Self, APath);
+  Result := (Scalar <> nil) and (Scalar.ScalarKind = yskInteger) and
+    YAMLTextToInteger(Scalar.Value, AValue);
+end;
+
+function TYAMLNode.TryGetFloat(const APath: array of const; out AValue: Double): Boolean;
+var
+  Scalar: TYAMLScalar;
+  Int: Int64;
+begin
+  AValue := 0;
+  Scalar := ScalarAt(Self, APath);
+  Result := False;
+  if Scalar = nil then
+    Exit;
+  case Scalar.ScalarKind of
+    yskInteger:
+      if YAMLTextToInteger(Scalar.Value, Int) then
+      begin
+        AValue := Int;
+        Result := True;
+      end
+      else
+        Result := YAMLTextToFloat(Scalar.Value, AValue);
+    yskFloat:
+      Result := YAMLTextToFloat(Scalar.Value, AValue);
+  end;
+end;
+
+function TYAMLNode.TryGetBoolean(const APath: array of const; out AValue: Boolean): Boolean;
+var
+  Scalar: TYAMLScalar;
+begin
+  AValue := False;
+  Scalar := ScalarAt(Self, APath);
+  Result := (Scalar <> nil) and (Scalar.ScalarKind = yskBoolean) and
+    YAMLTextToBoolean(Scalar.Value, AValue);
+end;
+
+function TYAMLNode.GetAsDateTime: TDateTime;
+var
+  Node: TYAMLNode;
+begin
+  Node := Resolved;
+  if not (Node is TYAMLScalar) or Node.IsNull then
+    raise Node.ConversionError('a timestamp');
+  if not YAMLTextToDateTime(TYAMLScalar(Node).Value, Result) then
+    raise EYAMLException.CreateFmt('expected a timestamp, found "%s"%s',
+      [TYAMLScalar(Node).Value, Node.PositionText]);
+end;
+
+function TYAMLNode.GetDateTime(const APath: array of const; ADefault: TDateTime): TDateTime;
+var
+  Node: TYAMLNode;
+begin
+  Node := FindPath(APath);
+  if (Node = nil) or Node.IsNull then
+    Exit(ADefault);
+  try
+    Result := Node.AsDateTime;
+  except
+    on E: EYAMLException do
+      RaiseWithPath(E, APath);
+  end;
+end;
+
+function TYAMLNode.TryGetDateTime(const APath: array of const; out AValue: TDateTime): Boolean;
+var
+  Scalar: TYAMLScalar;
+begin
+  AValue := 0;
+  Scalar := ScalarAt(Self, APath);
+  Result := (Scalar <> nil) and YAMLTextToDateTime(Scalar.Value, AValue);
 end;
 
 { TYAMLScalar }
@@ -1186,6 +1454,8 @@ begin
   FKeys[FCount] := AKey;
   FValues[FCount] := AValue;
   Inc(FCount);
+  if IsYAMLMergeKey(AKey) then
+    FMergeKeys := True;
 end;
 
 procedure TYAMLMapping.Add(const AKey: string; AValue: TYAMLNode);
@@ -1234,18 +1504,88 @@ end;
 
 function TYAMLMapping.Find(const AKey: string): TYAMLNode;
 var
-  Index: Integer;
+  Index, VisitedCount: Integer;
+  Visited: TMappingArray;
 begin
   Index := IndexOf(AKey);
   if Index >= 0 then
-    Result := FValues[Index]
-  else
+    Exit(FValues[Index]);
+  Result := nil;
+  if FMergeKeys then
+  begin
+    Visited := nil;
+    VisitedCount := 0;
+    Result := FindMerged(AKey, Visited, VisitedCount);
+  end;
+end;
+
+{ Searches the mappings merged into this one, depth first in the order of the
+  '<<' entries. Each mapping is searched once, so alias cycles and repeated
+  merges cost linear time }
+function TYAMLMapping.FindMerged(const AKey: string; var AVisited: TMappingArray;
+  var AVisitedCount: Integer): TYAMLNode;
+
+  function Search(ASource: TYAMLNode): TYAMLNode;
+  var
+    Source: TYAMLMapping;
+    I, Index: Integer;
+  begin
     Result := nil;
+    if not (ASource.Resolved is TYAMLMapping) then
+      Exit;
+    Source := TYAMLMapping(ASource.Resolved);
+    for I := 0 to AVisitedCount - 1 do
+      if AVisited[I] = Source then
+        Exit;
+    if AVisitedCount = Length(AVisited) then
+      SetLength(AVisited, AVisitedCount * 2 + 4);
+    AVisited[AVisitedCount] := Source;
+    Inc(AVisitedCount);
+
+    Index := Source.IndexOf(AKey);
+    if Index >= 0 then
+      Result := Source.FValues[Index]
+    else if Source.FMergeKeys then
+      Result := Source.FindMerged(AKey, AVisited, AVisitedCount);
+  end;
+
+var
+  I, J: Integer;
+  Value: TYAMLNode;
+begin
+  Result := nil;
+  if AVisitedCount = 0 then
+  begin
+    SetLength(AVisited, 4);
+    AVisited[0] := Self;
+    AVisitedCount := 1;
+  end;
+  for I := 0 to FCount - 1 do
+    if IsYAMLMergeKey(FKeys[I]) then
+    begin
+      Value := FValues[I].Resolved;
+      if Value is TYAMLSequence then
+      begin
+        { '<<: [*a, *b]': earlier mappings win }
+        for J := 0 to TYAMLSequence(Value).Count - 1 do
+        begin
+          Result := Search(TYAMLSequence(Value).Items[J]);
+          if Result <> nil then
+            Exit;
+        end;
+      end
+      else
+      begin
+        Result := Search(Value);
+        if Result <> nil then
+          Exit;
+      end;
+    end;
 end;
 
 function TYAMLMapping.Contains(const AKey: string): Boolean;
 begin
-  Result := IndexOf(AKey) >= 0;
+  Result := Find(AKey) <> nil;
 end;
 
 procedure TYAMLMapping.Delete(AIndex: Integer);
@@ -1446,6 +1786,44 @@ begin
     Result := FRoot.GetMapping(APath);
 end;
 
+function TYAMLDocument.TryGetString(const APath: array of const; out AValue: string): Boolean;
+begin
+  AValue := '';
+  Result := (FRoot <> nil) and FRoot.TryGetString(APath, AValue);
+end;
+
+function TYAMLDocument.TryGetInteger(const APath: array of const; out AValue: Int64): Boolean;
+begin
+  AValue := 0;
+  Result := (FRoot <> nil) and FRoot.TryGetInteger(APath, AValue);
+end;
+
+function TYAMLDocument.TryGetFloat(const APath: array of const; out AValue: Double): Boolean;
+begin
+  AValue := 0;
+  Result := (FRoot <> nil) and FRoot.TryGetFloat(APath, AValue);
+end;
+
+function TYAMLDocument.TryGetBoolean(const APath: array of const; out AValue: Boolean): Boolean;
+begin
+  AValue := False;
+  Result := (FRoot <> nil) and FRoot.TryGetBoolean(APath, AValue);
+end;
+
+function TYAMLDocument.GetDateTime(const APath: array of const; ADefault: TDateTime): TDateTime;
+begin
+  if FRoot = nil then
+    Result := ADefault
+  else
+    Result := FRoot.GetDateTime(APath, ADefault);
+end;
+
+function TYAMLDocument.TryGetDateTime(const APath: array of const; out AValue: TDateTime): Boolean;
+begin
+  AValue := 0;
+  Result := (FRoot <> nil) and FRoot.TryGetDateTime(APath, AValue);
+end;
+
 { TYAMLStreamEnumerator }
 
 function TYAMLStreamEnumerator.GetCurrent: TYAMLDocument;
@@ -1499,6 +1877,139 @@ function TYAMLStream.GetEnumerator: TYAMLStreamEnumerator;
 begin
   Result.FStream := Self;
   Result.FIndex := -1;
+end;
+
+{ Builders }
+
+function YAMLString(const AValue: string): TYAMLScalar;
+begin
+  Result := TYAMLScalar.Create(AValue, yskString);
+end;
+
+function YAMLInteger(AValue: Int64): TYAMLScalar;
+begin
+  Result := TYAMLScalar.Create(IntToStr(AValue), yskInteger);
+end;
+
+function YAMLFloat(AValue: Double): TYAMLScalar;
+begin
+  Result := TYAMLScalar.Create(YAMLFloatToText(AValue), yskFloat);
+end;
+
+function YAMLBoolean(AValue: Boolean): TYAMLScalar;
+begin
+  if AValue then
+    Result := TYAMLScalar.Create('true', yskBoolean)
+  else
+    Result := TYAMLScalar.Create('false', yskBoolean);
+end;
+
+function YAMLNull: TYAMLScalar;
+begin
+  Result := TYAMLScalar.Create('null', yskNull);
+end;
+
+function YAMLDateTime(AValue: TDateTime): TYAMLScalar;
+begin
+  Result := TYAMLScalar.Create(YAMLDateTimeToText(AValue), yskString);
+end;
+
+{ Turns one array-of-const argument into a node }
+function NodeFromValue(const AValue: TVarRec; AIndex: Integer): TYAMLNode;
+begin
+  case AValue.VType of
+    vtInteger: Result := YAMLInteger(AValue.VInteger);
+    vtInt64: Result := YAMLInteger(AValue.VInt64^);
+    vtQWord: Result := TYAMLScalar.Create(IntToStr(AValue.VQWord^), yskInteger);
+    vtBoolean: Result := YAMLBoolean(AValue.VBoolean);
+    vtExtended: Result := YAMLFloat(AValue.VExtended^);
+    vtCurrency: Result := YAMLFloat(AValue.VCurrency^);
+    vtChar: Result := YAMLString(AValue.VChar);
+    vtWideChar: Result := YAMLString(UTF8Encode(UnicodeString(AValue.VWideChar)));
+    vtString: Result := YAMLString(AValue.VString^);
+    vtAnsiString: Result := YAMLString(AnsiString(AValue.VAnsiString));
+    vtUnicodeString: Result := YAMLString(UTF8Encode(UnicodeString(AValue.VUnicodeString)));
+    vtWideString: Result := YAMLString(UTF8Encode(WideString(AValue.VWideString)));
+    vtPChar: Result := YAMLString(AnsiString(AValue.VPChar));
+    vtPWideChar: Result := YAMLString(UTF8Encode(UnicodeString(AValue.VPWideChar)));
+    vtObject:
+      if AValue.VObject = nil then
+        Result := YAMLNull
+      else if AValue.VObject is TYAMLNode then
+        Result := TYAMLNode(AValue.VObject)
+      else
+        raise EYAMLException.CreateFmt('argument %d: a %s is not a YAML node',
+          [AIndex, AValue.VObject.ClassName]);
+    vtPointer:
+      if AValue.VPointer = nil then
+        Result := YAMLNull
+      else
+        raise EYAMLException.CreateFmt('argument %d: a pointer cannot become a YAML value', [AIndex]);
+  else
+    raise EYAMLException.CreateFmt('argument %d: this type cannot become a YAML value', [AIndex]);
+  end;
+end;
+
+{ Frees the nodes among AValues[AFrom..]; used when a builder fails part-way }
+procedure FreeNodeArguments(const AValues: array of const; AFrom: Integer);
+var
+  I: Integer;
+begin
+  for I := AFrom to High(AValues) do
+    if (AValues[I].VType = vtObject) and (AValues[I].VObject is TYAMLNode) then
+      AValues[I].VObject.Free;
+end;
+
+function YAMLSequence(const AItems: array of const): TYAMLSequence;
+var
+  I, Next: Integer;
+begin
+  Result := TYAMLSequence.Create;
+  Next := 0;
+  try
+    for I := 0 to High(AItems) do
+    begin
+      Next := I + 1;
+      Result.Add(NodeFromValue(AItems[I], I));
+    end;
+  except
+    Result.Free;
+    FreeNodeArguments(AItems, Next);
+    raise;
+  end;
+end;
+
+function YAMLMapping(const APairs: array of const): TYAMLMapping;
+var
+  I, Next: Integer;
+  Key, Value: TYAMLNode;
+begin
+  Result := TYAMLMapping.Create;
+  Next := 0;
+  try
+    if Odd(Length(APairs)) then
+      raise EYAMLException.CreateFmt('YAMLMapping needs a value for every key; found %d arguments',
+        [Length(APairs)]);
+    I := 0;
+    while I < High(APairs) do
+    begin
+      Next := I + 1;
+      Key := NodeFromValue(APairs[I], I);
+      Next := I + 2;
+      try
+        Value := NodeFromValue(APairs[I + 1], I + 1);
+      except
+        Key.Free;
+        raise;
+      end;
+      Result.Add(Key, Value);  // frees both when the key repeats
+      Inc(I, 2);
+    end;
+  except
+    Result.Free;
+    FreeNodeArguments(APairs, Next);
+    raise;
+  end;
 end;
 
 end.

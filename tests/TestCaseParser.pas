@@ -34,6 +34,7 @@ type
     procedure Test103_UnclosedAndMisplacedNodes;
     procedure Test104_EventPositions;
     procedure Test105_PeekDoesNotConsume;
+    procedure Test181_KeysInsertedIntoLongTokenQueues;
   end;
 
 implementation
@@ -222,6 +223,67 @@ begin
     AssertTrue('Stream end repeats', Parser.Next.Kind = yevStreamEnd);
   finally
     Parser.Free;
+  end;
+end;
+
+{ An implicit key is only known at its ':', so the KEY token is inserted in
+  front of everything queued since the key started. Deep keys make the queue
+  grow while tokens with text sit in it. }
+procedure TYAMLParserTestCase.Test181_KeysInsertedIntoLongTokenQueues;
+var
+  Depth, I: Integer;
+  Key: string;
+  Events: array of string;
+
+  procedure Add(const AEvent: string);
+  begin
+    SetLength(Events, Length(Events) + 1);
+    Events[High(Events)] := AEvent;
+  end;
+
+  procedure AddKey;
+  var
+    J: Integer;
+  begin
+    for J := 1 to Depth do
+      Add('+SEQ []');
+    Add('=VAL &k ''x');
+    for J := 1 to Depth do
+      Add('-SEQ');
+  end;
+
+begin
+  for Depth := 1 to 60 do
+  begin
+    Key := '';
+    for I := 1 to Depth do
+      Key := Key + '[';
+    Key := Key + '&k ''x''';
+    for I := 1 to Depth do
+      Key := Key + ']';
+
+    { Block mapping with a flow key }
+    Events := nil;
+    Add('+DOC');
+    Add('+MAP');
+    AddKey;
+    Add('=VAL "v');
+    Add('-MAP');
+    Add('-DOC');
+    AssertEvents(Key + ': "v"', Events);
+
+    { Single-pair mapping inside a flow sequence }
+    Events := nil;
+    Add('+DOC');
+    Add('+SEQ []');
+    Add('+MAP {}');
+    AddKey;
+    Add('=VAL :v');
+    Add('-MAP');
+    Add('=VAL :w');
+    Add('-SEQ');
+    Add('-DOC');
+    AssertEvents('[' + Key + ': v, w]', Events);
   end;
 end;
 

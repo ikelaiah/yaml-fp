@@ -100,19 +100,21 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 
 | # | Deliverable | Gate | Status |
 | --- | --- | --- | --- |
-| M0 | Repo scaffold: CI (Ubuntu, Windows, macOS), Lazarus package, FPCUnit runner, heaptrc leak gate, metadata script, issue/PR templates | Empty suite green on all OSes | Local gate passed; CI pending first push |
-| M1 | Reader + Scanner | Token tests for every production group in spec ch. 6–9 | Local gate passed (v0.2.0); CI pending first push |
-| M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Local gate passed (v0.3.0): 308/308, 94/94; CI pending first push |
-| M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Local gate passed (v0.4.0): 279/279 JSON, 0 leaks; CI pending first push |
-| M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Local gate passed (v0.5.0): 308/308 event-equal from events and trees, 295/295 reference files; CI pending first push |
-| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place; v0.4.0 parses about 2–5 MB/s); emitter streaming (it holds one document's events) | Fuzz/limit tests; examples build in CI; benchmark in README | Planned |
+| M0 | Repo scaffold: CI (Ubuntu, Windows, macOS), Lazarus package, FPCUnit runner, heaptrc leak gate, metadata script, issue/PR templates | Empty suite green on all OSes | Done; CI green on Linux, Windows, macOS |
+| M1 | Reader + Scanner | Token tests for every production group in spec ch. 6–9 | Done (v0.2.0) |
+| M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Done (v0.3.0): 308/308, 94/94 |
+| M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Done (v0.4.0): 279/279 JSON, 0 leaks |
+| M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Done (v0.5.0): 308/308 event-equal from events and trees, 295/295 reference files |
+| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place) | Fuzz/limit tests; examples build in CI; benchmark in README | Local gate passed (v0.6.0): 279/279 `YAMLToJSON` outputs equal `in.json`; reading 1.7× faster than v0.5.0 |
 | M6 | Docs and v1.0.0 release | Release checklist passes | Planned |
 
 Post-1.0 (in order of value):
 
-1. RTTI object mapping: `YAMLToObject(Node, Obj)` / `ObjectToYAML(Obj)` over published properties.
-2. Comment-preserving round trip (comments attached to nodes).
-3. YAML 1.1 compatibility resolver.
+1. Faster reading: build nodes from tokens without the event layer's string copies; a hash index for large mappings.
+2. Emitter streaming: write events as they arrive (it now holds one document's events).
+3. RTTI object mapping: `YAMLToObject(Node, Obj)` / `ObjectToYAML(Obj)` over published properties.
+4. Comment-preserving round trip (comments attached to nodes).
+5. YAML 1.1 compatibility resolver.
 
 ## Testing
 
@@ -121,7 +123,7 @@ Post-1.0 (in order of value):
 - **Round trip:** every valid suite case parse → emit → parse, events equal.
 - **Leaks:** Debug build with heaptrc, 0 unfreed blocks, enforced in CI.
 - **Robustness:** malformed and truncated inputs (every suite file cut at every byte) must raise, never crash or hang.
-- **Benchmarks:** `bench/` parse/emit MB/s on a large real file (e.g. Kubernetes manifest set), reported in README.
+- **Benchmarks:** `bench/Benchmark.lpr` reads and writes generated Kubernetes-style manifests, MB/s in README; CI runs it on 1 MB to keep it building.
 
 ## Documentation (mirror toml-fp)
 

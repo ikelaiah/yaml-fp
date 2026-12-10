@@ -20,7 +20,7 @@ program YAMLTestSuite;
 
 uses
   SysUtils, Classes, Math, YAML.Types, YAML.Parser, YAML.Composer, YAML.Emitter,
-  YAML.Serializer;
+  YAML.Serializer, YAML.JSON;
 
 { ---- Minimal JSON reader for in.json (several values may follow each other) ---- }
 
@@ -488,7 +488,7 @@ var
   Known, Report: TStringList;
   Verbose: Boolean;
   ValidTotal, ValidPassed, ErrorTotal, ErrorPassed, JSONTotal, JSONPassed: Integer;
-  RoundTripPassed, NormalizedPassed, OutTotal, OutPassed: Integer;
+  RoundTripPassed, NormalizedPassed, OutTotal, OutPassed, BridgePassed: Integer;
   Unexpected, NowPassing, KnownFailing: Integer;
 
 function ReadBytes(const AFileName: string): RawByteString;
@@ -572,6 +572,109 @@ begin
       if not Result then
         ADetail := 'rejected: ' + E.Message;
     end;
+  end;
+end;
+
+{ Two JSON values are equal: numbers by value, objects regardless of key order }
+function SameJValue(A, B: TJValue; out AWhy: string): Boolean;
+var
+  I, J: Integer;
+  X, Y: Double;
+  CodeX, CodeY: Integer;
+begin
+  AWhy := '';
+  if A.Kind <> B.Kind then
+  begin
+    AWhy := Format('expected a JSON kind %d, got %d (%s)', [Ord(A.Kind), Ord(B.Kind), B.Text]);
+    Exit(False);
+  end;
+  case A.Kind of
+    jkNumber:
+      begin
+        Val(A.Text, X, CodeX);
+        Val(B.Text, Y, CodeY);
+        Result := (CodeX = 0) and (CodeY = 0) and (X = Y);
+      end;
+    jkArray:
+      begin
+        Result := Length(A.Items) = Length(B.Items);
+        for I := 0 to High(A.Items) do
+          if Result then
+            Result := SameJValue(A.Items[I], B.Items[I], AWhy);
+      end;
+    jkObject:
+      begin
+        Result := Length(A.Keys) = Length(B.Keys);
+        for I := 0 to High(A.Keys) do
+        begin
+          if not Result then
+            Break;
+          J := 0;
+          while (J <= High(B.Keys)) and (B.Keys[J] <> A.Keys[I]) do
+            Inc(J);
+          if J > High(B.Keys) then
+          begin
+            AWhy := Format('key "%s" is missing', [A.Keys[I]]);
+            Exit(False);
+          end;
+          Result := SameJValue(A.Items[I], B.Items[J], AWhy);
+        end;
+      end;
+  else
+    Result := A.Text = B.Text;
+  end;
+  if not Result and (AWhy = '') then
+    AWhy := Format('expected %s, got %s', [A.Text, B.Text]);
+end;
+
+{ YAML.JSON: every document written with YAMLToJSON must read back to its in.json value }
+function CheckJSONBridge(const ADir: string; const AInput: RawByteString; out ADetail: string): Boolean;
+var
+  Stream: TYAMLStream;
+  Reader, Ours: TJReader;
+  Expected, Actual: TJValue;
+  I: Integer;
+  Why: string;
+begin
+  ADetail := '';
+  Result := True;
+  Stream := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
+  Reader := TJReader.Create(ReadBytes(ADir + 'in.json'));
+  try
+    for I := 0 to Stream.Count - 1 do
+    begin
+      Expected := Reader.Next;
+      if Expected = nil then
+        Break;
+      Actual := nil;
+      try
+        try
+          Ours := TJReader.Create(YAMLToJSON(Stream[I].Root));
+          try
+            Actual := Ours.Next;
+          finally
+            Ours.Free;
+          end;
+        except
+          on E: EYAMLException do
+          begin
+            ADetail := Format('json bridge: document %d: %s', [I + 1, E.Message]);
+            Exit(False);
+          end;
+        end;
+        if not SameJValue(Expected, Actual, Why) then
+        begin
+          ADetail := Format('json bridge: document %d: %s', [I + 1, Why]);
+          Exit(False);
+        end;
+      finally
+        Expected.Free;
+        Actual.Free;
+      end;
+    end;
+  finally
+    Reader.Free;
+    Stream.Free;
   end;
 end;
 
@@ -764,7 +867,7 @@ procedure RunCase(const ADir, AId: string);
 var
   Input: RawByteString;
   Detail, DocDetail, MoreDetail: string;
-  IsError, Ok, DocsOk, HasJSON, RoundTripOk, NormalizedOk, OutOk: Boolean;
+  IsError, Ok, DocsOk, HasJSON, RoundTripOk, NormalizedOk, OutOk, BridgeOk: Boolean;
 begin
   Input := ReadBytes(ADir + 'in.yaml');
   IsError := FileExists(ADir + 'error');
@@ -807,6 +910,14 @@ begin
       AddDetail(Detail, MoreDetail);
       OutOk := CheckReferenceOutputs(ADir, Input, MoreDetail);
       AddDetail(Detail, MoreDetail);
+      BridgeOk := True;
+      if HasJSON then
+      begin
+        BridgeOk := CheckJSONBridge(ADir, Input, MoreDetail);
+        AddDetail(Detail, MoreDetail);
+        if BridgeOk then
+          Inc(BridgePassed);
+      end;
     except
       on E: Exception do
       begin
@@ -815,6 +926,7 @@ begin
         RoundTripOk := False;
         NormalizedOk := False;
         OutOk := False;
+        BridgeOk := False;
         AddDetail(Detail, 'CRASH ' + E.ClassName + ': ' + E.Message);
       end;
     end;
@@ -822,7 +934,7 @@ begin
       Inc(RoundTripPassed);
     if NormalizedOk then
       Inc(NormalizedPassed);
-    Ok := RoundTripOk and NormalizedOk and OutOk;
+    Ok := RoundTripOk and NormalizedOk and OutOk and BridgeOk;
   end;
 
   if IsError then
@@ -952,6 +1064,7 @@ begin
     WriteLn(Format('Round trip:    %d/%d re-read to identical events and write stable text', [RoundTripPassed, ValidTotal]));
     WriteLn(Format('Normalized:    %d/%d keep their meaning with PreserveStyle off', [NormalizedPassed, ValidTotal]));
     WriteLn(Format('Reference:     %d/%d out.yaml and emit.yaml files mean the same as in.yaml', [OutPassed, OutTotal]));
+    WriteLn(Format('JSON bridge:   %d/%d YAMLToJSON outputs equal in.json', [BridgePassed, JSONTotal]));
     WriteLn(Format('Known failures: %d listed, %d still failing, %d now passing',
       [Known.Count, KnownFailing, NowPassing]));
     WriteLn(Format('Unexpected failures: %d', [Unexpected]));

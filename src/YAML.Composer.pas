@@ -39,6 +39,11 @@ function ComposeYAML(const AInput: RawByteString; const AOptions: TYAMLParseOpti
   @raises EYAMLParserException on invalid YAML }
 function ComposeYAMLAll(const AInput: RawByteString; const AOptions: TYAMLParseOptions): TYAMLStream;
 
+{ Checks an input size against AOptions.MaxInputBytes
+  @param ASize The size in bytes
+  @raises EYAMLParserException if the input is too large }
+procedure CheckYAMLInputSize(ASize: Int64; const AOptions: TYAMLParseOptions);
+
 implementation
 
 uses
@@ -94,6 +99,13 @@ type
 const
   { Mappings with more keys than this use a hash set for duplicate checks }
   LinearKeyCheckLimit = 16;
+
+{ An error at AMark with the source line and a caret }
+function ParserError(AParser: TYAMLParser; const AReason: string;
+  const AMark: TYAMLMark): EYAMLParserException;
+begin
+  Result := EYAMLParserException.Create(AReason, AMark, AParser.Snippet(AMark));
+end;
 
 { TKeySet }
 
@@ -209,7 +221,7 @@ var
   Kind: TYAMLScalarKind;
 begin
   if not ResolveYAMLScalar(AEvent.Value, AEvent.Style, AEvent.Tag, FOptions.Schema, Kind) then
-    raise EYAMLParserException.Create(
+    raise ParserError(FParser,
       Format('plain scalar "%s" is not valid in the JSON schema', [AEvent.Value]), AEvent.StartMark);
   Result := TYAMLScalar.Create(AEvent.Value, Kind, AEvent.Style);
   Result.Tag := AEvent.Tag;
@@ -221,7 +233,7 @@ var
   Index: Integer;
 begin
   if not FAnchors.Find(AEvent.Anchor, Index) then
-    raise EYAMLParserException.Create(Format('found undefined alias "%s"', [AEvent.Anchor]),
+    raise ParserError(FParser, Format('found undefined alias "%s"', [AEvent.Anchor]),
       AEvent.StartMark);
   Result := TYAMLAlias.Create(AEvent.Anchor, TYAMLNode(FAnchors.Objects[Index]));
   Result.Mark := AEvent.StartMark;
@@ -249,7 +261,7 @@ begin
       Other := Map.Keys[I].Resolved;
       if (Other is TYAMLScalar) and (TYAMLScalar(Other).Value = TYAMLScalar(Key).Value)
         and (Other.ResolvedTag = Key.ResolvedTag) then
-        raise EYAMLParserException.Create(
+        raise ParserError(FParser,
           Format('found duplicate mapping key "%s"', [TYAMLScalar(Key).Value]), AKey.Mark);
     end;
     if Map.Count < LinearKeyCheckLimit then
@@ -264,7 +276,7 @@ begin
     end;
   end;
   if not AFrame.Keys.Add(Id) then
-    raise EYAMLParserException.Create(
+    raise ParserError(FParser,
       Format('found duplicate mapping key "%s"', [TYAMLScalar(Key).Value]), AKey.Mark);
 end;
 
@@ -290,6 +302,8 @@ begin
           CheckDuplicateKey(FFrames[FDepth - 1], Key);
         PendingKey := nil;
         TYAMLMapping(Node).Append(Key, ANode);
+        if not FOptions.MergeKeys then
+          TYAMLMapping(Node).MergeKeys := False;
       end;
   FPending := nil;
 end;
@@ -297,7 +311,7 @@ end;
 procedure TComposer.Push(ANode: TYAMLNode; const AMark: TYAMLMark);
 begin
   if (FOptions.MaxDepth > 0) and (FDepth >= FOptions.MaxDepth) then
-    raise EYAMLParserException.Create(
+    raise ParserError(FParser,
       Format('collections are nested deeper than the limit of %d', [FOptions.MaxDepth]), AMark);
   if FDepth = Length(FFrames) then
     SetLength(FFrames, FDepth * 2 + 8);
@@ -359,7 +373,7 @@ begin
         yevDocumentEnd:
           FDocument.ExplicitEnd := not Event.Implicit;
       else
-        raise EYAMLParserException.Create('unexpected event in document', Event.StartMark);
+        raise ParserError(FParser, 'unexpected event in document', Event.StartMark);
       end;
     until Event.Kind = yevDocumentEnd;
     Result := FDocument;
@@ -384,7 +398,7 @@ begin
   if Event.Kind = yevStreamEnd then
     Exit(nil);
   if Event.Kind <> yevDocumentStart then
-    raise EYAMLParserException.Create('expected the start of a document', Event.StartMark);
+    raise ParserError(AParser, 'expected the start of a document', Event.StartMark);
   Composer := TComposer.Create(AParser, AOptions);
   try
     Result := Composer.Compose(Event);
@@ -398,6 +412,7 @@ var
   Parser: TYAMLParser;
   Event: TYAMLEvent;
 begin
+  CheckYAMLInputSize(Length(AInput), AOptions);
   Parser := TYAMLParser.Create(AInput);
   try
     Result := ComposeYAMLDocument(Parser, AOptions);
@@ -406,7 +421,7 @@ begin
     try
       Event := Parser.Next;
       if Event.Kind = yevDocumentStart then
-        raise EYAMLParserException.Create(
+        raise ParserError(Parser,
           'expected a single document but found another; use ParseYAMLAll for multi-document input',
           Event.StartMark);
     except
@@ -418,11 +433,19 @@ begin
   end;
 end;
 
+procedure CheckYAMLInputSize(ASize: Int64; const AOptions: TYAMLParseOptions);
+begin
+  if (AOptions.MaxInputBytes > 0) and (ASize > AOptions.MaxInputBytes) then
+    raise EYAMLParserException.Create(Format('input is %d bytes, more than the limit of %d',
+      [ASize, AOptions.MaxInputBytes]), YAMLMark(1, 1, 0));
+end;
+
 function ComposeYAMLAll(const AInput: RawByteString; const AOptions: TYAMLParseOptions): TYAMLStream;
 var
   Parser: TYAMLParser;
   Document: TYAMLDocument;
 begin
+  CheckYAMLInputSize(Length(AInput), AOptions);
   Result := TYAMLStream.Create;
   try
     Parser := TYAMLParser.Create(AInput);

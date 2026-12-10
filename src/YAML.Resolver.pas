@@ -49,6 +49,25 @@ function YAMLTextToFloat(const AText: string; out AValue: Double): Boolean;
   @returns False for any other text }
 function YAMLTextToBoolean(const AText: string; out AValue: Boolean): Boolean;
 
+{ Writes a float as the shortest text that reads back to the same value:
+  100.0, 0.1, 1e-05, 1.5e+20, -0.0, .inf, -.inf, .nan. Locale-independent
+  @param AValue The value
+  @returns The text; a float in the Core schema, and in JSON unless infinite or NaN }
+function YAMLFloatToText(AValue: Double): string;
+
+{ Converts a YAML timestamp: 2001-12-14, 2001-12-14T21:59:43.10Z,
+  2001-12-14 21:59:43.10 -5, 2001-12-14t21:59:43+05:30
+  @param AText The text
+  @param AValue Receives the time in UTC; a time without a zone is taken as UTC
+  @returns False if the text is not a valid timestamp }
+function YAMLTextToDateTime(const AText: string; out AValue: TDateTime): Boolean;
+
+{ Writes a time as a UTC timestamp: 2001-12-14, 2001-12-14T21:59:43Z,
+  2001-12-14T21:59:43.1Z. Midnight gives the date alone
+  @param AValue The time, in UTC
+  @returns The text }
+function YAMLDateTimeToText(AValue: TDateTime): string;
+
 implementation
 
 uses
@@ -220,7 +239,11 @@ begin
     Exit;
   case ASchema of
     ysCore:
-      if IsCoreNull(AValue) then
+      { Most plain scalars are words: only these characters start a null, boolean or number }
+      if (AValue <> '') and not (AValue[1] in ['~', 'n', 'N', 't', 'T', 'f', 'F', '0'..'9',
+        '+', '-', '.']) then
+        Exit
+      else if IsCoreNull(AValue) then
         AKind := yskNull
       else if IsCoreBool(AValue) then
         AKind := yskBoolean
@@ -331,6 +354,222 @@ begin
   S := AText;
   Val(S, AValue, Code);
   Result := Code = 0;
+end;
+
+function YAMLFloatToText(AValue: Double): string;
+
+  { AValue in exponent notation with APrecision significant digits (2 to 17) }
+  function Scientific(APrecision: Integer): string;
+  begin
+    Str(AValue: APrecision + 7, Result);  // ' d.dddE+ddd'
+    Result := Trim(Result);
+  end;
+
+  function ReadsBack(const AText: string): Boolean;
+  var
+    Back: Double;
+    Code: Integer;
+  begin
+    Val(AText, Back, Code);
+    Result := (Code = 0) and (Back = AValue);
+  end;
+
+var
+  Precision, Exponent, P: Integer;
+  Text, Digits: string;
+  Negative: Boolean;
+  First: Char;
+begin
+  if IsNan(AValue) then
+    Exit('.nan');
+  if IsInfinite(AValue) then
+    if AValue > 0 then
+      Exit('.inf')
+    else
+      Exit('-.inf');
+  Negative := (PQWord(@AValue)^ shr 63) = 1;  // the sign bit, so -0.0 keeps its sign
+  AValue := Abs(AValue);
+  if AValue = 0 then
+    if Negative then
+      Exit('-0.0')
+    else
+      Exit('0.0');
+
+  { The fewest significant digits that read back exactly }
+  for Precision := 2 to 17 do
+  begin
+    Text := Scientific(Precision);
+    if ReadsBack(Text) then
+      Break;
+  end;
+  P := Pos('E', Text);
+  Exponent := StrToInt(Copy(Text, P + 1, MaxInt));
+  Digits := StringReplace(Copy(Text, 1, P - 1), '.', '', []);
+  while (Length(Digits) > 1) and (Digits[Length(Digits)] = '0') do
+    SetLength(Digits, Length(Digits) - 1);
+  { Str gives at least two digits; one may be enough (5e-324) }
+  if Length(Digits) = 2 then
+  begin
+    First := Digits[1];
+    if Digits[2] >= '5' then
+      Inc(First);
+    if First > '9' then
+    begin
+      if ReadsBack('1E' + IntToStr(Exponent + 1)) then
+      begin
+        Digits := '1';
+        Inc(Exponent);
+      end;
+    end
+    else if ReadsBack(First + 'E' + IntToStr(Exponent)) then
+      Digits := First;
+  end;
+
+  { Positional notation for everyday magnitudes, exponent notation beyond }
+  if (Exponent >= -4) and (Exponent < 16) then
+  begin
+    if Exponent < 0 then
+      Result := '0.' + StringOfChar('0', -Exponent - 1) + Digits
+    else if Length(Digits) > Exponent + 1 then
+      Result := Copy(Digits, 1, Exponent + 1) + '.' + Copy(Digits, Exponent + 2, MaxInt)
+    else
+      Result := Digits + StringOfChar('0', Exponent + 1 - Length(Digits)) + '.0';
+  end
+  else
+  begin
+    Result := Digits[1];
+    if Length(Digits) > 1 then
+      Result := Result + '.' + Copy(Digits, 2, MaxInt);
+    if Exponent < 0 then
+      Result := Result + 'e-'
+    else
+      Result := Result + 'e+';
+    Result := Result + Format('%.2d', [Abs(Exponent)]);
+  end;
+  if Negative then
+    Result := '-' + Result;
+end;
+
+function YAMLTextToDateTime(const AText: string; out AValue: TDateTime): Boolean;
+var
+  P, Len: Integer;
+
+  { Reads AMin to AMax digits }
+  function Number(AMin, AMax: Integer; out ANumber: Integer): Boolean;
+  var
+    Count: Integer;
+  begin
+    ANumber := 0;
+    Count := 0;
+    while (P <= Len) and (Count < AMax) and (AText[P] in ['0'..'9']) do
+    begin
+      ANumber := ANumber * 10 + Ord(AText[P]) - Ord('0');
+      Inc(P);
+      Inc(Count);
+    end;
+    Result := Count >= AMin;
+  end;
+
+  function Take(AChar: Char): Boolean;
+  begin
+    Result := (P <= Len) and (AText[P] = AChar);
+    if Result then
+      Inc(P);
+  end;
+
+  procedure SkipBlanks;
+  begin
+    while (P <= Len) and (AText[P] in [' ', #9]) do
+      Inc(P);
+  end;
+
+var
+  Year, Month, Day, Hour, Minute, Second, ZoneHour, ZoneMinute, Start: Integer;
+  Fraction, Scale: Double;
+  Date, Time: TDateTime;
+  ZoneSign: Integer;
+begin
+  AValue := 0;
+  Result := False;
+  Len := Length(AText);
+  P := 1;
+  if not (Number(4, 4, Year) and Take('-')) then
+    Exit;
+  Start := P;
+  if not (Number(1, 2, Month) and Take('-') and Number(1, 2, Day)) then
+    Exit;
+  if P > Len then
+  begin
+    { A date alone needs two-digit month and day }
+    if (P - Start <> 5) or not TryEncodeDate(Year, Month, Day, Date) then
+      Exit;
+    AValue := Date;
+    Exit(True);
+  end;
+
+  if AText[P] in ['T', 't'] then
+    Inc(P)
+  else if AText[P] in [' ', #9] then
+    SkipBlanks
+  else
+    Exit;
+  if not (Number(1, 2, Hour) and Take(':') and Number(2, 2, Minute) and Take(':') and
+    Number(2, 2, Second)) then
+    Exit;
+  Fraction := 0;
+  if Take('.') then
+  begin
+    Scale := 0.1;
+    while (P <= Len) and (AText[P] in ['0'..'9']) do
+    begin
+      Fraction := Fraction + (Ord(AText[P]) - Ord('0')) * Scale;
+      Scale := Scale / 10;
+      Inc(P);
+    end;
+  end;
+
+  ZoneSign := 0;
+  ZoneHour := 0;
+  ZoneMinute := 0;
+  SkipBlanks;
+  if Take('Z') then
+  else if (P <= Len) and (AText[P] in ['+', '-']) then
+  begin
+    if AText[P] = '-' then
+      ZoneSign := -1
+    else
+      ZoneSign := 1;
+    Inc(P);
+    if not Number(1, 2, ZoneHour) then
+      Exit;
+    if Take(':') and not Number(2, 2, ZoneMinute) then
+      Exit;
+  end;
+  if (P <= Len) or (ZoneMinute > 59) or not TryEncodeDate(Year, Month, Day, Date) or
+    not TryEncodeTime(Hour, Minute, Second, 0, Time) then
+    Exit;
+  AValue := Date + Time + Fraction / SecsPerDay -
+    ZoneSign * (ZoneHour * 60 + ZoneMinute) / MinsPerDay;
+  Result := True;
+end;
+
+function YAMLDateTimeToText(AValue: TDateTime): string;
+var
+  Year, Month, Day, Hour, Minute, Second, Milli: Word;
+begin
+  DecodeDate(AValue, Year, Month, Day);
+  DecodeTime(AValue, Hour, Minute, Second, Milli);
+  Result := Format('%.4d-%.2d-%.2d', [Year, Month, Day]);
+  if (Hour = 0) and (Minute = 0) and (Second = 0) and (Milli = 0) then
+    Exit;
+  Result := Result + Format('T%.2d:%.2d:%.2d', [Hour, Minute, Second]);
+  if Milli > 0 then
+  begin
+    Result := Result + Format('.%.3d', [Milli]);
+    while Result[Length(Result)] = '0' do
+      SetLength(Result, Length(Result) - 1);
+  end;
+  Result := Result + 'Z';
 end;
 
 function YAMLTextToBoolean(const AText: string; out AValue: Boolean): Boolean;

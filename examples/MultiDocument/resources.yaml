@@ -1,0 +1,11 @@
+# Three documents in one file, as in a Kubernetes manifest
+kind: Namespace
+name: shop
+---
+kind: Deployment
+name: web
+replicas: 3
+---
+kind: Service
+name: web
+port: 80
