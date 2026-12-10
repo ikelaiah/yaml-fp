@@ -1,17 +1,7 @@
 program BasicParseYAML;
 
-{ Reads config.yaml: typed lookups by path, defaults, and iteration in file order.
-
-  Output:
-    inventory 1.4.2 (debug: off)
-    listening on 0.0.0.0:8080, timeout 2.5 s, 3 retries
-    server settings:
-      host = 0.0.0.0
-      port = 8080
-      timeout = 2.5
-    databases:
-      primary  postgres://db1/inventory
-      replica  postgres://db2/inventory (read-only) }
+{ Reads a service configuration and prints the updated YAML.
+  Pass a file path to use it instead of the bundled config.yaml. }
 
 {$mode objfpc}{$H+}
 
@@ -19,37 +9,41 @@ uses
   SysUtils, YAML;
 
 var
+  FileName: string;
   Doc: TYAMLDocument;
-  Pair: TYAMLPair;
-  Database: TYAMLNode;
-  Line: string;
+  Server: TYAMLMapping;
+  Host: string;
+  Port: Int64;
 begin
-  Doc := ParseYAMLFromFile(ExtractFilePath(ParamStr(0)) + 'config.yaml');
+  if ParamCount = 0 then
+    FileName := ExtractFilePath(ParamStr(0)) + 'config.yaml'
+  else
+    FileName := ParamStr(1);
   try
-    { A path mixes keys and indexes; each Get... checks the type }
-    WriteLn(Doc.GetString(['app', 'name']), ' ', Doc.GetString(['app', 'version']),
-      ' (debug: ', BoolToStr(Doc.GetBoolean(['app', 'debug']), 'on', 'off'), ')');
-
-    { The second argument is the default for a missing or null value }
-    WriteLn('listening on ', Doc.GetString(['server', 'host']), ':', Doc.GetInteger(['server', 'port']),
-      ', timeout ', Doc.GetFloat(['server', 'timeout']):0:1, ' s',
-      ', ', Doc.GetInteger(['server', 'retries'], 3), ' retries');
-
-    { Mappings iterate in file order }
-    WriteLn('server settings:');
-    for Pair in Doc.GetMapping(['server']) do
-      WriteLn('  ', Pair.Key, ' = ', Pair.Value.AsString);
-
-    { Lookups work on any node, so each item can be read with short paths }
-    WriteLn('databases:');
-    for Database in Doc.GetSequence(['databases']) do
-    begin
-      Line := Format('  %-8s %s', [Database.GetString(['name']), Database.GetString(['url'])]);
-      if Database.GetBoolean(['readonly'], False) then
-        Line := Line + ' (read-only)';
-      WriteLn(Line);
+    Doc := ParseYAMLFromFile(FileName);
+    try
+      Host := Doc.GetString(['server', 'host'], 'localhost');
+      Port := Doc.GetInteger(['server', 'ports', 0], 8080);
+      Server := Doc.GetMapping(['server']);
+      Server.Add('url', YAMLString(Format('https://%s:%d', [Host, Port])));
+      Server.Add('release', YAMLString('2026'));
+      Server.Add('message', YAMLString('Hello'#10'world'#10));
+      Write(SerializeYAML(Doc));
+    finally
+      Doc.Free;
     end;
-  finally
-    Doc.Free;  // frees the whole tree
+  except
+    on E: EYAMLParserException do
+    begin
+      WriteLn(StdErr, E.Message);
+      if E.Snippet <> '' then
+        WriteLn(StdErr, E.Snippet);
+      ExitCode := 1;
+    end;
+    on E: EYAMLException do
+    begin
+      WriteLn(StdErr, E.Message);
+      ExitCode := 1;
+    end;
   end;
 end.

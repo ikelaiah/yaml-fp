@@ -40,7 +40,14 @@ A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal,
 
 ## Quick start
 
-`config.yaml`:
+Install Free Pascal 3.2.2 or later and Lazarus 4.8 or later. From a checkout or an unpacked release archive, build the example at the repository root. [Installation options](#installation)
+
+```sh
+lazbuild --build-mode=Release examples/BasicParseYAML/BasicParseYAML.lpi
+./examples/BasicParseYAML/BasicParseYAML
+```
+
+On Windows, run `.\examples\BasicParseYAML\BasicParseYAML.exe`. The example reads the bundled `config.yaml` next to the executable.
 
 ```yaml
 server:
@@ -48,126 +55,50 @@ server:
   ports: [8080, 8081]
 ```
 
-Read it:
+Open the example source to see the complete program. A lookup path can mix map keys and zero-based sequence indexes. The example reads the host and the first port, appends three values to the server mapping, and calls `SerializeYAML(Doc)` before freeing the document. [BasicParseYAML.lpr](examples/BasicParseYAML/BasicParseYAML.lpr)
 
 ```pascal
-program UpdateConfig;
-
-{$mode objfpc}{$H+}
-
-uses
-  SysUtils, YAML;
-
-var
-  Doc: TYAMLDocument;
-  Pair: TYAMLPair;
-  Port: TYAMLNode;
-begin
-  Doc := ParseYAMLFromFile('config.yaml');
-  try
-    WriteLn(Doc.GetString(['server', 'host']));              // localhost
-    WriteLn(Doc.GetInteger(['server', 'ports', 0], 80));     // 8080
-    WriteLn(Doc.GetBoolean(['server', 'tls'], False));       // FALSE (missing, so default)
-
-    for Pair in Doc.GetMapping(['server']) do
-      WriteLn(Pair.Key);                                     // host, ports
-    for Port in Doc.GetSequence(['server', 'ports']) do
-      WriteLn(Port.AsInteger);                               // 8080, 8081
-
-    Doc.GetMapping(['server']).Add('tls', YAMLBoolean(True));
-    Doc.GetMapping(['server']).Add('motd', YAMLString('Hello'#10'world'#10));
-    if not SerializeYAMLToFile(Doc, 'config.updated.yaml') then
-      raise Exception.Create('Could not write config.updated.yaml');
-  finally
-    Doc.Free;  // frees the whole tree
-  end;
-end.
+Host := Doc.GetString(['server', 'host'], 'localhost');
+Port := Doc.GetInteger(['server', 'ports', 0], 8080);
 ```
 
-The program writes `config.updated.yaml`:
+The program prints this YAML.
 
 ```yaml
 server:
   host: localhost
   ports: [8080, 8081]
-  tls: true
-  motd: |
+  url: https://localhost:8080
+  release: '2026'
+  message: |
     Hello
     world
 ```
 
+The ports keep their flow style. The emitter quotes `'2026'` to keep it a string and uses a literal block for the line breaks in `message`. To save a document to a file, use `SerializeYAMLToFile`. [Writing YAML](#writing-yaml)
+
+Try the bundled duplicate-key fixture to see a parse error. Pass `examples/BasicParseYAML/invalid.yaml` as the first argument when you run the example. It exits with code 1 and prints the location and source line to standard error. [invalid.yaml](examples/BasicParseYAML/invalid.yaml)
+
+```text
+found duplicate mapping key "host" at line 3, column 3
+ 3 |   host: example.test
+   |   ^
+```
+
+Follow the same input from tokens to the emitted YAML in the architecture guide. [Guided tour](docs/Architecture.md#one-document-end-to-end)
+
 ## How it works
 
 ```mermaid
-flowchart LR
-    A["YAML text"] --> B["Reader → Scanner → Parser"]
-    B -->|events| C["Composer → Resolver"]
-    C --> D[("TYAMLNode tree")]
-    D --> E["Serializer → Emitter"]
-    E --> F["YAML text"]
-    B -.->|"event API"| G["Your code"]
-    D <-->|"GetString, Add, for..in"| G
+flowchart TD
+    Input["YAML source"] --> Reader["Reader, scanner and parser"]
+    Reader -->|events| Composer["Composer and resolver"]
+    Composer -->|nodes| Tree["Document tree"]
+    Tree --> Writer["Serializer and emitter"]
+    Writer --> Output["YAML output"]
 ```
 
-| Unit | Role | Since |
-| --- | --- | --- |
-| `YAML` | The only unit most programs need. Re-exports types and helpers | 0.1.0 |
-| `YAML.Types` | Node classes, documents, options, positions, exceptions | 0.1.0 |
-| `YAML.Reader` | Bytes → validated UTF-8: BOM, UTF-16/32 detection, rejects malformed input | 0.2.0 |
-| `YAML.Scanner` | Text → tokens. Low level; the parser builds on it | 0.2.0 |
-| `YAML.Parser` | Tokens → events. Resolves tags, checks aliases | 0.3.0 |
-| `YAML.Composer` | Events → documents; anchors, duplicate keys, depth limit | 0.4.0 |
-| `YAML.Resolver` | Scalar text → null, boolean, integer, float or string (Core, JSON, Failsafe) | 0.4.0 |
-| `YAML.Serializer` | Documents → events; guards each scalar's meaning | 0.5.0 |
-| `YAML.Emitter` | Events → text; style choice, indentation, line folding | 0.5.0 |
-| `YAML.JSON` | Node tree ↔ JSON through fcl-json; separate `uses` | 0.6.0 |
-
-The node tree:
-
-```mermaid
-classDiagram
-    direction LR
-    class TYAMLNode {
-        <<abstract>>
-        Tag
-        Anchor
-        Mark
-        FindPath(Path)
-        GetString(Path, Default)
-        AsString()
-    }
-    class TYAMLScalar {
-        Value
-        ScalarKind
-        Style
-    }
-    class TYAMLSequence {
-        Count
-        Items
-        Add(Node)
-    }
-    class TYAMLMapping {
-        Count
-        Keys, Values
-        Find(Key)
-        Add(Key, Value)
-    }
-    class TYAMLAlias {
-        Name
-        Target
-    }
-    TYAMLStream *-- "0..*" TYAMLDocument : owns
-    TYAMLDocument *-- "0..1" TYAMLNode : Root
-    TYAMLNode <|-- TYAMLScalar
-    TYAMLNode <|-- TYAMLSequence
-    TYAMLNode <|-- TYAMLMapping
-    TYAMLNode <|-- TYAMLAlias
-    TYAMLSequence *-- TYAMLNode : items
-    TYAMLMapping *-- TYAMLNode : keys, values
-    TYAMLAlias ..> TYAMLNode : target, not owned
-```
-
-A guided tour with diagrams and a worked example: [docs/Architecture.md](docs/Architecture.md). Plan: [docs/Roadmap.md](docs/Roadmap.md).
+The reader and scanner turn bytes into tokens, and the parser turns tokens into events. The composer builds a document tree from those events. To write YAML, the serializer walks the tree and the emitter chooses the layout. The guided tour shows each stage on the Quick start input. [Architecture and ownership](docs/Architecture.md)
 
 ## Reading values
 
@@ -440,7 +371,7 @@ Each folder in [examples/](examples/) has a Lazarus project; CI builds and runs 
 
 | Project | Shows |
 | --- | --- |
-| [BasicParseYAML](examples/BasicParseYAML/BasicParseYAML.lpr) | Typed lookups by path, defaults, iteration |
+| [BasicParseYAML](examples/BasicParseYAML/BasicParseYAML.lpr) | Read, edit, and print a config. Try a duplicate-key diagnostic |
 | [BuildAndSaveYAML](examples/BuildAndSaveYAML/BuildAndSaveYAML.lpr) | Builders, writing a file, reading it back |
 | [MultiDocument](examples/MultiDocument/MultiDocument.lpr) | `---` streams with `ParseYAMLAll` |
 | [AnchorsAndMerge](examples/AnchorsAndMerge/AnchorsAndMerge.lpr) | `&anchor`, `*alias`, `<<` merge keys |
