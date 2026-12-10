@@ -35,8 +35,8 @@ Thumbs.db
 # Project specific binary output
 tests/TestRunner
 tests/TestRunner.exe
-tests/conformance/YAMLTestEvents
-tests/conformance/YAMLTestJSON
+tests/conformance/YAMLTestSuite
 
 # Conformance suite checkout
 tests/conformance/yaml-test-suite/
+tests/fuzz/FuzzParser

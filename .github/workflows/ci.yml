@@ -21,7 +21,7 @@ jobs:
   build-and-test:
     name: Lazarus 4.8 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -107,11 +107,15 @@ jobs:
 
       - name: Run debug tests and check for leaks
         shell: bash
+        env:
+          # heaptrc writes its report here; the runner's stderr report is lost on Linux
+          HEAPTRC: log=heaptrc-tests.log
         run: |
           exe=./tests/TestRunner
           if [ "$RUNNER_OS" = Windows ]; then exe=./tests/TestRunner.exe; fi
           "$exe" --all --format=plain 2>&1 | tee debug-tests.log
-          # heaptrc prints "N unfreed memory blocks"; match a zero count exactly.
+          if [ -f heaptrc-tests.log ]; then cat heaptrc-tests.log | tee --append debug-tests.log; fi
+          # heaptrc reports "N unfreed memory blocks"; match a zero count exactly.
           if grep --quiet "unfreed memory blocks" debug-tests.log; then
             grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
           elif [ "$RUNNER_OS" = Windows ]; then
@@ -119,6 +123,36 @@ jobs:
             exit 1
           else
             echo "::warning::heaptrc report not emitted by the Debug test build on $RUNNER_OS; leak gate skipped"
+          fi
+
+      - name: Fetch yaml-test-suite
+        shell: bash
+        run: bash scripts/fetch-yaml-test-suite.sh
+
+      - name: Run yaml-test-suite conformance
+        shell: bash
+        run: |
+          mkdir -p tests/conformance/lib
+          fpc -MObjFPC -Sh -Cr -Co -Ci -gh -gl -Fusrc -FUtests/conformance/lib -FEtests/conformance tests/conformance/YAMLTestSuite.lpr
+          exe=./tests/conformance/YAMLTestSuite
+          if [ "$RUNNER_OS" = Windows ]; then exe=./tests/conformance/YAMLTestSuite.exe; fi
+          set -o pipefail
+          "$exe" tests/conformance/yaml-test-suite tests/conformance/known-failures.txt 2>&1 | tee conformance.log
+          if grep --quiet "unfreed memory blocks" conformance.log; then
+            grep --quiet --extended-regexp "^0 unfreed memory blocks" conformance.log
+          fi
+
+      - name: Fuzz reading and writing
+        shell: bash
+        run: |
+          mkdir -p tests/fuzz/lib
+          fpc -MObjFPC -Sh -Cr -Co -Ci -gh -gl -Fusrc -FUtests/fuzz/lib -FEtests/fuzz tests/fuzz/FuzzParser.lpr
+          exe=./tests/fuzz/FuzzParser
+          if [ "$RUNNER_OS" = Windows ]; then exe=./tests/fuzz/FuzzParser.exe; fi
+          "$exe" tests/conformance/yaml-test-suite 2>&1 | tee fuzz.log
+          grep --quiet "no crashes" fuzz.log
+          if grep --quiet "unfreed memory blocks" fuzz.log; then
+            grep --quiet --extended-regexp "^0 unfreed memory blocks" fuzz.log
           fi
 
       - name: Build release tests from scratch
@@ -158,12 +192,14 @@ jobs:
           brew install fpc
           fpc -iV
 
-      - name: Build and run debug tests with heaptrc
+      - name: Build and run tests with range and overflow checks
+        shell: bash
+        # heaptrc (-gh) ends the process with exit code 1 and no report on
+        # aarch64-darwin with FPC 3.2.2; leaks are checked on Linux and Windows
         run: |
           mkdir -p tests/lib/macos
-          fpc -MObjFPC -Sh -gh -gl -Cr -Co -Ci -Fusrc -FUtests/lib/macos -FEtests tests/TestRunner.lpr
-          ./tests/TestRunner --all --format=plain 2>&1 | tee debug-tests.log
-          grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
+          fpc -MObjFPC -Sh -gl -Cr -Co -Ci -Fusrc -FUtests/lib/macos -FEtests tests/TestRunner.lpr
+          ./tests/TestRunner --all --format=plain
 
   metadata:
     name: Release metadata

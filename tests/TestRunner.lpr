@@ -3,7 +3,8 @@ program TestRunner;
 {$mode objfpc}{$H+}{$J-}
 
 uses
-  Classes, consoletestrunner, TestCaseYAML;
+  Classes, consoletestrunner, TestCaseYAML, TestCaseScanner, TestCaseParser,
+  TestCaseComposer, TestCaseEmitter;
 
 var
   Application: TTestRunner;

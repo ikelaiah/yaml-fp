@@ -102,6 +102,26 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestCaseYAML"/>
       </Unit>
+      <Unit>
+        <Filename Value="TestCaseScanner.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestCaseScanner"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestCaseParser.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestCaseParser"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestCaseComposer.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestCaseComposer"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestCaseEmitter.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestCaseEmitter"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

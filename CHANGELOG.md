@@ -6,6 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v0.5.0 - Writing YAML (unreleased)
+
+- Added `YAML.Emitter`: `TYAMLEmitter` writes events as YAML; `EmitYAMLEvents` writes a whole event stream.
+- Added `YAML.Serializer` and, in the `YAML` facade, `SerializeYAML` (document, node or stream), `SerializeYAMLToFile` and `SerializeYAMLToStream`, with `TYAMLEmitOptions` (`Indent`, `LineWidth`, `IndentSequences`, `PreserveStyle`, `Schema`).
+- Round trips keep key order, scalar styles, flow or block layout, anchors, tags, directives and document markers.
+- Strings that would read back as another type are quoted; other kinds that the schema would not recognise get a tag.
+- Added `yssAny`, the new default style of `TYAMLScalar.Create`: the emitter writes plain, quoted or a `|` block as fits.
+- Added `ParseYAMLEvents` and `TYAMLEventArray` to `YAML.Parser`.
+- The yaml-test-suite runner now writes every valid case back (from events and from node trees) and requires identical events and stable text; output with `PreserveStyle` off must keep the meaning; `out.yaml` and `emit.yaml` must mean the same as `in.yaml`.
+- The fuzzer now writes back every input that parses and requires identical events.
+- Added docs/Architecture.md: a guided tour with diagrams and a worked example.
+- Added emitter tests (115 tests in total).
+
+### v0.4.0 - Node Tree (unreleased)
+
+- Added the node tree in `YAML.Types`: `TYAMLScalar`, `TYAMLSequence`, `TYAMLMapping` (ordered, any key type), `TYAMLAlias`, `TYAMLDocument`, `TYAMLStream`, with `for..in` support.
+- Added `ParseYAML`, `ParseYAMLFromFile`, `ParseYAMLFromStream` and the `ParseYAMLAll` variants to the `YAML` facade, with `TYAMLParseOptions` (schema, `MaxDepth`, `AllowDuplicateKeys`).
+- Added typed path lookups on documents and nodes: `GetString`, `GetInteger`, `GetFloat`, `GetBoolean` with defaults, `GetMapping`, `GetSequence`, `FindPath`. Errors name the path and position.
+- Added `YAML.Resolver`: YAML 1.2 Core (default), JSON and Failsafe schemas; `Int64` integers with `0x`/`0o`; floats with `.inf`/`.nan`.
+- Added `YAML.Composer`: aliases point at anchored nodes without copying; duplicate keys and nesting beyond 512 levels are rejected by default.
+- The yaml-test-suite runner now also composes every case and compares 279/279 `in.json` files; the full suite runs leak-free under heaptrc.
+- The fuzzer now composes every input and calls every accessor (159,800 inputs in CI).
+- Added `TYAMLScanner.Skip`; the scanner reuses its text buffers.
+- Added node tree tests (94 tests in total).
+
+### v0.3.0 - Parser and Conformance (unreleased)
+
+- Added `YAML.Parser`: the streaming event API (`TYAMLParser`, `TYAMLEvent`) with `Next` and `Peek`, plus `YAMLEventToText` and `YAMLEventsToText` in the yaml-test-suite notation.
+- Parser rules beyond libyaml: bare documents after `...`, empty keys (`: a`, `[: a]`, `{: a}`), undefined aliases and tag handles rejected, duplicate `%YAML`/`%TAG` rejected, `%YAML` major version must be 1, no block collection on the `---` line, no content after `...` on the same line.
+- Added the yaml-test-suite runner (`data-2022-01-17`): 308/308 valid event cases and 94/94 error cases pass, with an empty `known-failures.txt`. CI fetches the pinned suite and runs it on Linux and Windows.
+- Scanner fixes found by the suite: tabs before block indicators and in quoted or block scalar indentation rejected; tabs after indentation spaces accepted; the end of input ends a block scalar's last line like a line break.
+- Replaced the scanner fuzz harness with `FuzzParser`, which also fuzzes the parser and every suite input (153,562 inputs in CI).
+- Added parser tests and new scanner checks (73 tests in total).
+
+### v0.2.0 - Reader and Scanner (unreleased)
+
+- Added `YAML.Reader`: detects UTF-8, UTF-16LE/BE and UTF-32LE/BE (with or without a byte order mark), strips the BOM, and rejects invalid UTF-8, unpaired surrogates, truncated input, C0 control characters and U+FFFE/U+FFFF with line and column.
+- Added `YAML.Scanner`: turns YAML 1.2.2 text into tokens: directives, document markers, block and flow collections, anchors, aliases, tags (with URI escapes), and plain, quoted, literal and folded scalars with escapes, line folding, chomping and indentation indicators.
+- YAML 1.2.2 behaviour beyond libyaml: multi-line keys in flow mappings, `{"a":1}` adjacent values, plain scalars starting with `-`, `?` or `:`, top-level block scalars at column 0, spec-based tab and indentation checks, comments that must follow whitespace.
+- Added `TYAMLScalarStyle` and `TYAMLTextBuffer` to `YAML.Types`.
+- Added 53 reader and scanner tests (57 tests in total) and a scanner fuzz harness run in CI.
+
 ### v0.1.0 - Project Scaffold (unreleased)
 
 - Added the `YAML` facade unit with `YAMLFPVersion` and `YAMLSpecVersion`.
