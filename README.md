@@ -17,7 +17,7 @@ A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal,
 - **Correct:** passes all 402 cases of the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite), reading and writing. [Results](#testing).
 - **Easy:** one unit, typed lookups by path with defaults, one-call builders, merge keys, errors that point at the line.
 - **Faithful:** key order, scalar styles, flow or block layout, anchors and tags survive a round trip.
-- **Safe, no dependencies:** depth, size and alias limits on by default. Only the FPC RTL: no libyaml, no DLLs.
+- **Pure Pascal:** nesting limits and JSON alias expansion limits are enabled by default. Set `MaxInputBytes` to cap input size. The core library uses the FPC RTL.
 
 ## Contents
 
@@ -51,8 +51,12 @@ server:
 Read it:
 
 ```pascal
+program UpdateConfig;
+
+{$mode objfpc}{$H+}
+
 uses
-  YAML;
+  SysUtils, YAML;
 
 var
   Doc: TYAMLDocument;
@@ -69,19 +73,18 @@ begin
       WriteLn(Pair.Key);                                     // host, ports
     for Port in Doc.GetSequence(['server', 'ports']) do
       WriteLn(Port.AsInteger);                               // 8080, 8081
+
+    Doc.GetMapping(['server']).Add('tls', YAMLBoolean(True));
+    Doc.GetMapping(['server']).Add('motd', YAMLString('Hello'#10'world'#10));
+    if not SerializeYAMLToFile(Doc, 'config.updated.yaml') then
+      raise Exception.Create('Could not write config.updated.yaml');
   finally
     Doc.Free;  // frees the whole tree
   end;
 end.
 ```
 
-Change it and write it back:
-
-```pascal
-Doc.GetMapping(['server']).Add('tls', YAMLBoolean(True));
-Doc.GetMapping(['server']).Add('motd', YAMLString('Hello'#10'world'#10));
-SerializeYAMLToFile(Doc, 'config.yaml');
-```
+The program writes `config.updated.yaml`:
 
 ```yaml
 server:
@@ -102,7 +105,7 @@ flowchart LR
     C --> D[("TYAMLNode tree")]
     D --> E["Serializer → Emitter"]
     E --> F["YAML text"]
-    B -.->|"event API (streaming)"| G["Your code"]
+    B -.->|"event API"| G["Your code"]
     D <-->|"GetString, Add, for..in"| G
 ```
 
@@ -112,7 +115,7 @@ flowchart LR
 | `YAML.Types` | Node classes, documents, options, positions, exceptions | 0.1.0 |
 | `YAML.Reader` | Bytes → validated UTF-8: BOM, UTF-16/32 detection, rejects malformed input | 0.2.0 |
 | `YAML.Scanner` | Text → tokens. Low level; the parser builds on it | 0.2.0 |
-| `YAML.Parser` | Tokens → events: the streaming API. Resolves tags, checks aliases | 0.3.0 |
+| `YAML.Parser` | Tokens → events. Resolves tags, checks aliases | 0.3.0 |
 | `YAML.Composer` | Events → documents; anchors, duplicate keys, depth limit | 0.4.0 |
 | `YAML.Resolver` | Scalar text → null, boolean, integer, float or string (Core, JSON, Failsafe) | 0.4.0 |
 | `YAML.Serializer` | Documents → events; guards each scalar's meaning | 0.5.0 |
@@ -252,7 +255,7 @@ zip: '08544'
 
 | Input | Output |
 | --- | --- |
-| A parsed document | Written back as it was: key order, quoting, block or flow layout, anchors, tags, `---`/`...` markers, `%YAML`/`%TAG` directives. Comments are not kept |
+| A parsed document | Preserves key order, scalar and collection styles, anchors, tags, document markers, and directives where possible. The emitter formats indentation and line breaks and omits comments |
 | A string that reads as another type | Quoted, so the meaning survives: `'true'`, `'8080'`, `''`, `'- item'` |
 | A new string | Plain when safe; a `\|` block when it holds line breaks; double quotes for other control characters (`"a\rb"`, `"bell\a"`). UTF-8 is written as is |
 | A float | Shortest text that reads back exactly: `0.1`, `100.0`, `1e-05`, `.inf`, `.nan`. Never locale dependent |
@@ -329,7 +332,7 @@ WriteLn(YAMLTextToJSON('base: &b {retries: 3}' + LineEnding + 'job: {<<: *b, nam
 
 ## Event API
 
-For large inputs, or to transform YAML without a tree: events stream in and out.
+Use the event API to inspect or transform YAML without building a node tree. `TYAMLParser.Next` produces one event at a time from buffered input. `TYAMLEmitter` holds each document's events until its end and accumulates the generated YAML in `Text`.
 
 ```pascal
 uses
@@ -415,7 +418,7 @@ Scalars are typed by the YAML 1.2.2 **Core schema**:
 - **Versions:** `%YAML 1.1` and `1.2` documents are read with the Core schema and the directive is written back. `%YAML 2.0` raises.
 - **Security:**
   - Aliases share the anchored node; nothing is copied, so "billion laughs" input stays small. JSON output, which must copy, stops at `MaxAliasExpansion`.
-  - `MaxDepth` (512) and `MaxInputBytes` bound nesting and size. Duplicate keys raise.
+  - `MaxDepth` defaults to 512. Set `MaxInputBytes` to cap input size, which defaults to unlimited. Duplicate keys raise by default.
   - Input bytes are validated: malformed UTF-8, UTF-16 or UTF-32 raises with its position.
 
 ## Installation

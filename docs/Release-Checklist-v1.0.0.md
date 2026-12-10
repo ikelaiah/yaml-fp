@@ -21,7 +21,7 @@
 
 ## GitHub gate
 
-- [ ] Push `feature/m6-release` and open a pull request.
+- [x] Push `feature/m6-release` and open [PR #3](https://github.com/ikelaiah/yaml-fp/pull/3).
 - [ ] Linux, Windows and metadata jobs pass.
 - [ ] Maintainer reviews and merges.
 

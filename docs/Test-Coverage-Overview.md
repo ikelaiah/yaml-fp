@@ -24,7 +24,7 @@ The FPCUnit project contains 137 tests:
 - **Timestamps:** dates, times with fractions and zones, blanks before the zone, invalid forms; `AsDateTime`, `GetDateTime`, `YAMLDateTime`.
 - **JSON:** `YAMLToJSON` (indented and one line), keys from scalars, merge keys applied, values with no JSON form, the alias expansion limit, `JSONToYAML`, Unicode escapes, `TJSONData` round trips; `MaxInputBytes`; the JSON text reader (strict RFC 8259 errors with positions, surrogate pairs, numbers kept as written, `"<<"` kept as a key, duplicate keys past 32 members, the depth limit).
 
-The Debug build runs with `heaptrc`; the gate requires zero errors, zero failures and zero unfreed blocks. CI enforces the leak check on Windows, on Linux whenever heaptrc prints its report, and in the experimental macOS job.
+The Debug build uses `heaptrc`. Windows requires a report with zero unfreed blocks. On Linux, CI checks the count when a report is available and warns when it is missing. The experimental macOS job runs the project tests with range, overflow and I/O checks.
 
 ## Official conformance suite
 
@@ -38,7 +38,7 @@ The Debug build runs with `heaptrc`; the gate requires zero errors, zero failure
 - 279/279 `YAMLToJSON` outputs equal `in.json`.
 - 94/94 cases with an `error` file raise `EYAMLParserException`.
 - `known-failures.txt` is empty. A listed case that passes fails the run.
-- The run uses heaptrc and must end with 0 unfreed blocks.
+- The run uses `heaptrc`. CI checks for zero unfreed blocks when a report is available.
 
 CI fetches the pinned suite (commit verified) and runs it on Linux and Windows. Details: [tests/conformance/README.md](../tests/conformance/README.md).
 
@@ -49,7 +49,7 @@ CI fetches the pinned suite (commit verified) and runs it on Linux and Windows. 
 - every prefix of a 20-document corpus plus 60,000 random mutations;
 - with the suite path given (as in CI), every prefix of every suite `in.yaml` plus 200 mutations each.
 
-That is 159,800 inputs in CI, built with range and overflow checks and heaptrc. Every input must parse or raise `EYAMLParserException`; any other exception, a runaway token or event stream, or a leak fails the run. Every input that parses must write back, from its events and from its node tree, to text that re-reads to the same events, and its normalized output must read. JSON written for a document must come back through `JSONTextToYAML` as YAML that parses.
+That is 159,800 inputs in CI, built with range and overflow checks and `heaptrc`. Every input must parse or raise `EYAMLParserException`. An unexpected exception or runaway token or event stream fails the run. CI checks for zero unfreed blocks when a report is available. Every input that parses must write back, from its events and from its node tree, to text that re-reads to the same events, and its normalized output must read. JSON written for a document must come back through `JSONTextToYAML` as YAML that parses.
 
 ## Examples and benchmark
 

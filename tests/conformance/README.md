@@ -27,4 +27,4 @@ Add `--verbose` to print input, expected and actual events for each failure.
   - `out.yaml` and `emit.yaml`, when present, compose to documents with the same meaning;
   - with `in.json`, each document written by `YAMLToJSON` reads back to the same JSON value.
 - `known-failures.txt` lists IDs allowed to fail. A listed case that passes fails the run, so the list stays exact.
-- CI runs the suite on Linux and Windows with heaptrc and requires 0 unfreed blocks.
+- CI runs the suite on Linux and Windows with `heaptrc` and checks for zero unfreed blocks when a report is available.

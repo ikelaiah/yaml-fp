@@ -26,9 +26,9 @@ end;
 - **Writing:** `SerializeYAML` keeps key order, quoting, flow or block layout, anchors, tags and directives. New values are quoted only when needed.
 - **Building:** `YAMLMapping([...])` and `YAMLSequence([...])` from Pascal values, plus one builder per scalar type.
 - **JSON:** `YAML.JSON` converts both ways through fcl-json.
-- **Event API:** `TYAMLParser` and `TYAMLEmitter` stream events for large inputs.
+- **Event API:** `TYAMLParser.Next` reads events from buffered input. `TYAMLEmitter` buffers one document's events and accumulates the resulting YAML text.
 - **Errors:** line, column and a source snippet with a caret.
-- **Limits on by default:** nesting depth, input size, JSON alias expansion, duplicate keys.
+- **Parse safeguards:** nesting-depth and JSON alias-expansion limits are enabled by default. Duplicate keys raise by default. Set `MaxInputBytes` to enable the input-size limit.
 
 ## Tests
 
