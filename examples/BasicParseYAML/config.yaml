@@ -1,0 +1,17 @@
+# A small service configuration
+app:
+  name: inventory
+  version: 1.4.2      # two dots: a string, not a number
+  debug: false
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  timeout: 2.5
+
+databases:
+  - name: primary
+    url: postgres://db1/inventory
+  - name: replica
+    url: postgres://db2/inventory
+    readonly: true

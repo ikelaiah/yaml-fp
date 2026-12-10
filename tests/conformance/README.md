@@ -3,7 +3,7 @@
 Runs the [yaml-test-suite](https://github.com/yaml/yaml-test-suite) against yaml-fp, reading and writing.
 
 - Suite: tag `data-2022-01-17`, commit `6e6c296ae9c9d2d5c4134b4b64d01b29ac19ff6f`
-- v0.5.0 baseline: 308/308 valid cases pass, 279/279 `in.json` files match, 308/308 round trips, 295/295 reference outputs, 94/94 invalid cases rejected, no known failures, 0 unfreed blocks
+- v0.6.0 baseline: 308/308 valid cases pass, 279/279 `in.json` files match (composed and through `YAMLToJSON`), 308/308 round trips, 295/295 reference outputs, 94/94 invalid cases rejected, no known failures, 0 unfreed blocks
 
 ## Run
 
@@ -24,6 +24,7 @@ Add `--verbose` to print input, expected and actual events for each failure.
   - the input composes into documents and, with `in.json`, they equal the JSON values (numbers compared by value, mapping keys by text);
   - written back with the default options, from its events and from its node tree, it re-reads to exactly the `test.event` events, and writing the result again gives the same text;
   - written with `PreserveStyle` off, it re-reads to documents with the same meaning (kinds, values, tags, anchors);
-  - `out.yaml` and `emit.yaml`, when present, compose to documents with the same meaning.
+  - `out.yaml` and `emit.yaml`, when present, compose to documents with the same meaning;
+  - with `in.json`, each document written by `YAMLToJSON` reads back to the same JSON value.
 - `known-failures.txt` lists IDs allowed to fail. A listed case that passes fails the run, so the list stays exact.
 - CI runs the suite on Linux and Windows with heaptrc and requires 0 unfreed blocks.

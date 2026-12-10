@@ -1,7 +1,7 @@
 { YAML.pas
   The one unit most programs need: `uses YAML;`
 
-  Status: milestone M4 (reading and writing). See docs/Roadmap.md.
+  Status: milestone M5 (usability: builders, merge keys, JSON). See docs/Roadmap.md.
   For the streaming event API, add `uses YAML.Parser, YAML.Emitter`.
 
   Follows the YAML 1.2.2 specification. Unit layout:
@@ -13,6 +13,7 @@
     YAML.Resolver    scalar text -> null, boolean, integer, float or string
     YAML.Serializer  documents -> events
     YAML.Emitter     events -> text
+    YAML.JSON        node tree <-> JSON through fcl-json (separate `uses`)
 }
 unit YAML;
 
@@ -25,7 +26,7 @@ uses
 
 const
   { yaml-fp release, kept in step with packages/lazarus/yaml_fp.lpk }
-  YAMLFPVersion = '0.5.0';
+  YAMLFPVersion = '0.6.0';
   { The YAML specification version yaml-fp follows }
   YAMLSpecVersion = '1.2.2';
 
@@ -85,9 +86,37 @@ const
   YAMLTagSeq = YAML.Types.YAMLTagSeq;
   YAMLTagMap = YAML.Types.YAMLTagMap;
 
-{ The default parse options: Core schema, MaxDepth 512, no duplicate keys
+{ The default parse options: Core schema, MaxDepth 512, no duplicate keys, merge keys on
   @returns The options record }
 function DefaultYAMLParseOptions: TYAMLParseOptions;
+
+{ Builders. Each returns a new node that the caller owns until it is added
+  to a collection or set as a document root. }
+
+{ @returns A string scalar; written plain when safe, quoted when needed }
+function YAMLString(const AValue: string): TYAMLScalar;
+{ @returns An integer scalar }
+function YAMLInteger(AValue: Int64): TYAMLScalar;
+{ @returns A float scalar with the shortest text that reads back exactly: 1.5, 1e-07, .inf }
+function YAMLFloat(AValue: Double): TYAMLScalar;
+{ @returns A boolean scalar: true or false }
+function YAMLBoolean(AValue: Boolean): TYAMLScalar;
+{ @returns A null scalar, written as null }
+function YAMLNull: TYAMLScalar;
+{ @param AValue A time in UTC
+  @returns A timestamp scalar: 2001-12-14T21:59:43Z, or the date alone at midnight }
+function YAMLDateTime(AValue: TDateTime): TYAMLScalar;
+{ Builds a sequence from Pascal values and nodes
+  @param AItems Strings, integers, floats, booleans, nil (null) and nodes: [80, 'web', YAMLNull]
+  @returns The sequence; it owns the nodes passed in
+  @raises EYAMLException on a value of another type; the nodes passed in are freed }
+function YAMLSequence(const AItems: array of const): TYAMLSequence;
+{ Builds a mapping from keys and values in turn
+  @param APairs Key, value, key, value...: ['host', 'localhost', 'port', 8080]
+  @returns The mapping; it owns the nodes passed in
+  @raises EYAMLException on an odd count, a repeated key or a value of another type;
+    the nodes passed in are freed }
+function YAMLMapping(const APairs: array of const): TYAMLMapping;
 
 { Parses a single-document YAML text. An empty text gives a document whose root is null
   @param AText The YAML text; UTF-8, UTF-16 or UTF-32, with or without a byte order mark
@@ -176,25 +205,27 @@ implementation
 uses
   SysUtils, YAML.Composer, YAML.Serializer;
 
-function ReadAll(AStream: TStream): RawByteString;
+{ Reads the rest of a stream; the size limit is checked before reading }
+function ReadAll(AStream: TStream; const AOptions: TYAMLParseOptions): RawByteString;
 var
   Size: Int64;
 begin
   Result := '';
   Size := AStream.Size - AStream.Position;
+  CheckYAMLInputSize(Size, AOptions);
   if Size <= 0 then
     Exit;
   SetLength(Result, Size);
   AStream.ReadBuffer(Result[1], Size);
 end;
 
-function ReadFile(const AFileName: string): RawByteString;
+function ReadFile(const AFileName: string; const AOptions: TYAMLParseOptions): RawByteString;
 var
   Stream: TFileStream;
 begin
   Stream := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite);
   try
-    Result := ReadAll(Stream);
+    Result := ReadAll(Stream, AOptions);
   finally
     Stream.Free;
   end;
@@ -203,6 +234,46 @@ end;
 function DefaultYAMLParseOptions: TYAMLParseOptions;
 begin
   Result := YAML.Types.DefaultYAMLParseOptions;
+end;
+
+function YAMLString(const AValue: string): TYAMLScalar;
+begin
+  Result := YAML.Types.YAMLString(AValue);
+end;
+
+function YAMLInteger(AValue: Int64): TYAMLScalar;
+begin
+  Result := YAML.Types.YAMLInteger(AValue);
+end;
+
+function YAMLFloat(AValue: Double): TYAMLScalar;
+begin
+  Result := YAML.Types.YAMLFloat(AValue);
+end;
+
+function YAMLBoolean(AValue: Boolean): TYAMLScalar;
+begin
+  Result := YAML.Types.YAMLBoolean(AValue);
+end;
+
+function YAMLNull: TYAMLScalar;
+begin
+  Result := YAML.Types.YAMLNull;
+end;
+
+function YAMLDateTime(AValue: TDateTime): TYAMLScalar;
+begin
+  Result := YAML.Types.YAMLDateTime(AValue);
+end;
+
+function YAMLSequence(const AItems: array of const): TYAMLSequence;
+begin
+  Result := YAML.Types.YAMLSequence(AItems);
+end;
+
+function YAMLMapping(const APairs: array of const): TYAMLMapping;
+begin
+  Result := YAML.Types.YAMLMapping(APairs);
 end;
 
 function ParseYAML(const AText: RawByteString): TYAMLDocument;
@@ -217,22 +288,22 @@ end;
 
 function ParseYAMLFromFile(const AFileName: string): TYAMLDocument;
 begin
-  Result := ComposeYAML(ReadFile(AFileName), DefaultYAMLParseOptions);
+  Result := ComposeYAML(ReadFile(AFileName, DefaultYAMLParseOptions), DefaultYAMLParseOptions);
 end;
 
 function ParseYAMLFromFile(const AFileName: string; const AOptions: TYAMLParseOptions): TYAMLDocument;
 begin
-  Result := ComposeYAML(ReadFile(AFileName), AOptions);
+  Result := ComposeYAML(ReadFile(AFileName, AOptions), AOptions);
 end;
 
 function ParseYAMLFromStream(AStream: TStream): TYAMLDocument;
 begin
-  Result := ComposeYAML(ReadAll(AStream), DefaultYAMLParseOptions);
+  Result := ComposeYAML(ReadAll(AStream, DefaultYAMLParseOptions), DefaultYAMLParseOptions);
 end;
 
 function ParseYAMLFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLDocument;
 begin
-  Result := ComposeYAML(ReadAll(AStream), AOptions);
+  Result := ComposeYAML(ReadAll(AStream, AOptions), AOptions);
 end;
 
 function ParseYAMLAll(const AText: RawByteString): TYAMLStream;
@@ -247,22 +318,22 @@ end;
 
 function ParseYAMLAllFromFile(const AFileName: string): TYAMLStream;
 begin
-  Result := ComposeYAMLAll(ReadFile(AFileName), DefaultYAMLParseOptions);
+  Result := ComposeYAMLAll(ReadFile(AFileName, DefaultYAMLParseOptions), DefaultYAMLParseOptions);
 end;
 
 function ParseYAMLAllFromFile(const AFileName: string; const AOptions: TYAMLParseOptions): TYAMLStream;
 begin
-  Result := ComposeYAMLAll(ReadFile(AFileName), AOptions);
+  Result := ComposeYAMLAll(ReadFile(AFileName, AOptions), AOptions);
 end;
 
 function ParseYAMLAllFromStream(AStream: TStream): TYAMLStream;
 begin
-  Result := ComposeYAMLAll(ReadAll(AStream), DefaultYAMLParseOptions);
+  Result := ComposeYAMLAll(ReadAll(AStream, DefaultYAMLParseOptions), DefaultYAMLParseOptions);
 end;
 
 function ParseYAMLAllFromStream(AStream: TStream; const AOptions: TYAMLParseOptions): TYAMLStream;
 begin
-  Result := ComposeYAMLAll(ReadAll(AStream), AOptions);
+  Result := ComposeYAMLAll(ReadAll(AStream, AOptions), AOptions);
 end;
 
 { Writing }

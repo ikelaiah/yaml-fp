@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v0.6.0 - Usability and JSON (unreleased)
+
+- Added builders to the `YAML` facade: `YAMLMapping([Key, Value, ...])` and `YAMLSequence([...])` from Pascal values, plus `YAMLString`, `YAMLInteger`, `YAMLFloat`, `YAMLBoolean`, `YAMLNull` and `YAMLDateTime`. Bad arguments free every node passed.
+- Added `TryGetString`, `TryGetInteger`, `TryGetFloat`, `TryGetBoolean` and `TryGetDateTime` on documents and nodes.
+- Added timestamps: `AsDateTime`, `GetDateTime`, and `YAMLTextToDateTime`/`YAMLDateTimeToText` in `YAML.Resolver`.
+- Added merge keys (`<<`): lookups follow them, own keys win; `TYAMLParseOptions.MergeKeys` turns them off.
+- Added `TYAMLParseOptions.MaxInputBytes`.
+- Added `EYAMLParserException.Snippet`: the source line with a caret under the problem.
+- Added `YAMLFloatToText`: floats are written as the shortest text that reads back exactly.
+- Added `YAML.JSON` (fcl-json): `YAMLToJSON`, `YAMLToJSONData`, `YAMLTextToJSON`, `JSONToYAML`, `JSONTextToYAML`, with an alias expansion limit. 279/279 suite `in.json` files match its output. `JSONTextToYAML` reads JSON text itself (strict RFC 8259): fcl-json loses characters on Unix programs without `cwstring`.
+- Float text conversions mask FPU exceptions: on x87 targets an out-of-range value raised `EOverflow`; it now reads as infinity.
+- Reading is about 1.7 times faster: the scanner and parser fill tokens and events in place instead of copying records with strings; input validation has an ASCII fast path.
+- Added seven example projects in `examples/`, built and run in CI, and `bench/Benchmark.lpr`, with results in the README.
+- The fuzzer now converts every document to JSON and back.
+- Added usability, JSON and token queue tests (137 tests in total).
+
 ### v0.5.0 - Writing YAML (unreleased)
 
 - Added `YAML.Emitter`: `TYAMLEmitter` writes events as YAML; `EmitYAMLEvents` writes a whole event stream.

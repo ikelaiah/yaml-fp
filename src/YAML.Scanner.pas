@@ -69,6 +69,13 @@ type
     Minor: Integer;
   end;
 
+  { Kind and position of a token without its text: cheap to copy }
+  TYAMLTokenInfo = record
+    Kind: TYAMLTokenKind;
+    StartMark: TYAMLMark;
+    EndMark: TYAMLMark;
+  end;
+
   { Produces tokens on demand from YAML text }
   TYAMLScanner = class
   private
@@ -122,8 +129,8 @@ type
 
     { Characters }
     function Ch(AOffset: Integer = 0): Char; inline;
-    function Mark: TYAMLMark;
-    procedure Advance;
+    function Mark: TYAMLMark; inline;
+    procedure Advance; inline;
     procedure AdvanceBreak;
     procedure CopyChar(var ABuffer: TYAMLTextBuffer);
     procedure ReadBreak(var ABuffer: TYAMLTextBuffer);
@@ -134,9 +141,11 @@ type
     procedure ErrorAt(const AReason: string; const AMark: TYAMLMark);
 
     { Token queue }
-    function NewToken(AKind: TYAMLTokenKind; const AStart, AEnd: TYAMLMark): TYAMLToken;
+    function NewSlot: Integer;
+    procedure NoteToken(AKind: TYAMLTokenKind; AStyle: TYAMLScalarStyle);
     procedure Enqueue(const AToken: TYAMLToken);
-    procedure InsertToken(AIndex: Integer; const AToken: TYAMLToken);
+    procedure AddToken(AKind: TYAMLTokenKind; const AStart, AEnd: TYAMLMark);
+    procedure InsertToken(AIndex: Integer; AKind: TYAMLTokenKind; const AMark: TYAMLMark);
     procedure FetchMoreTokens;
     procedure FetchNextToken;
 
@@ -181,6 +190,8 @@ type
     procedure ScanEscape(var ABuffer: TYAMLTextBuffer);
     function ScanPlainScalar: TYAMLToken;
   public
+    { The source line at AMark with a caret, for error messages }
+    function Snippet(const AMark: TYAMLMark): string;
     { Creates a scanner over YAML input
       @param AInput The raw input; any encoding DecodeYAMLInput accepts
       @raises EYAMLParserException if the input is not valid UTF-8, UTF-16 or UTF-32 }
@@ -191,6 +202,12 @@ type
     { Returns the kind of the next token without consuming it
       @raises EYAMLParserException on invalid YAML }
     function PeekKind: TYAMLTokenKind;
+    { Returns the kind and position of the next token without consuming it
+      @raises EYAMLParserException on invalid YAML }
+    function PeekInfo: TYAMLTokenInfo;
+    { Returns the kind and position of the next token and consumes it
+      @raises EYAMLParserException on invalid YAML }
+    function NextInfo: TYAMLTokenInfo;
     { Returns and consumes the next token. After STREAM-END, keeps returning STREAM-END
       @raises EYAMLParserException on invalid YAML }
     function Next: TYAMLToken;
@@ -329,10 +346,48 @@ begin
   Result := FTokens[FHead].Kind;
 end;
 
+function TYAMLScanner.PeekInfo: TYAMLTokenInfo;
+begin
+  if FDone then
+  begin
+    Result.Kind := FLastToken.Kind;
+    Result.StartMark := FLastToken.StartMark;
+    Result.EndMark := FLastToken.EndMark;
+    Exit;
+  end;
+  FetchMoreTokens;
+  Result.Kind := FTokens[FHead].Kind;
+  Result.StartMark := FTokens[FHead].StartMark;
+  Result.EndMark := FTokens[FHead].EndMark;
+end;
+
+function TYAMLScanner.NextInfo: TYAMLTokenInfo;
+begin
+  Result := PeekInfo;
+  Skip;
+end;
+
 function TYAMLScanner.Next: TYAMLToken;
 begin
-  Result := Peek;
-  Skip;
+  if FDone then
+    Exit(FLastToken);
+  FetchMoreTokens;
+  { Move the token out of its slot rather than copy its strings }
+  Finalize(Result);
+  Move(FTokens[FHead], Result, SizeOf(TYAMLToken));
+  FillChar(FTokens[FHead], SizeOf(TYAMLToken), 0);
+  if Result.Kind = ytkStreamEnd then
+  begin
+    FDone := True;
+    FLastToken := Result;
+  end;
+  Inc(FHead);
+  Inc(FTokensParsed);
+  if FHead = FTail then
+  begin
+    FHead := 0;
+    FTail := 0;
+  end;
 end;
 
 procedure TYAMLScanner.Skip;
@@ -444,65 +499,115 @@ end;
 
 procedure TYAMLScanner.Error(const AReason: string);
 begin
-  raise EYAMLParserException.Create(AReason, Mark);
+  raise EYAMLParserException.Create(AReason, Mark, Snippet(Mark));
 end;
 
 procedure TYAMLScanner.ErrorAt(const AReason: string; const AMark: TYAMLMark);
 begin
-  raise EYAMLParserException.Create(AReason, AMark);
+  raise EYAMLParserException.Create(AReason, AMark, Snippet(AMark));
+end;
+
+function TYAMLScanner.Snippet(const AMark: TYAMLMark): string;
+begin
+  Result := YAMLSnippet(FInput, AMark);
 end;
 
 { Token queue }
 
-function TYAMLScanner.NewToken(AKind: TYAMLTokenKind; const AStart, AEnd: TYAMLMark): TYAMLToken;
+{ Sets every field of AToken: a kind and position, no text }
+procedure ResetToken(out AToken: TYAMLToken; AKind: TYAMLTokenKind; const AStart, AEnd: TYAMLMark);
 begin
-  Result := Default(TYAMLToken);
-  Result.Kind := AKind;
-  Result.StartMark := AStart;
-  Result.EndMark := AEnd;
+  AToken.Kind := AKind;
+  AToken.StartMark := AStart;
+  AToken.EndMark := AEnd;
+  AToken.Value := '';
+  AToken.Handle := '';
+  AToken.Suffix := '';
+  AToken.Style := Low(TYAMLScalarStyle);
+  AToken.Major := 0;
+  AToken.Minor := 0;
 end;
 
-procedure TYAMLScanner.Enqueue(const AToken: TYAMLToken);
+{ Token queue. Slots at FTail and beyond never hold strings, so tokens are
+  shifted with Move and fresh slots cleared with FillChar: no copying of
+  managed fields on the hot path. }
+
+{ Reserves the slot after the last token, cleared, and returns its index }
+function TYAMLScanner.NewSlot: Integer;
 var
-  I, Count: Integer;
+  Count: Integer;
 begin
   if FTail = Length(FTokens) then
   begin
     if FHead > 0 then
     begin
+      { Slots before FHead were emptied by Skip: slide the live tokens down }
       Count := FTail - FHead;
-      for I := 0 to Count - 1 do
-        FTokens[I] := FTokens[FHead + I];
-      for I := Count to FTail - 1 do
-        FTokens[I] := Default(TYAMLToken);
+      Move(FTokens[FHead], FTokens[0], Count * SizeOf(TYAMLToken));
+      FillChar(FTokens[Count], (FTail - Count) * SizeOf(TYAMLToken), 0);
       FHead := 0;
       FTail := Count;
     end;
     if FTail = Length(FTokens) then
       SetLength(FTokens, Length(FTokens) * 2);
   end;
-  FTokens[FTail] := AToken;
+  Result := FTail;
+  FillChar(FTokens[Result], SizeOf(TYAMLToken), 0);
   Inc(FTail);
+end;
 
-  FLastWasJSONNode := ((AToken.Kind = ytkScalar)
-      and (AToken.Style in [yssSingleQuoted, yssDoubleQuoted]))
-    or (AToken.Kind in [ytkFlowSequenceEnd, ytkFlowMappingEnd]);
-  if not (AToken.Kind in [ytkStreamStart, ytkStreamEnd, ytkVersionDirective,
+{ Bookkeeping for each queued token }
+procedure TYAMLScanner.NoteToken(AKind: TYAMLTokenKind; AStyle: TYAMLScalarStyle);
+begin
+  FLastWasJSONNode := ((AKind = ytkScalar) and (AStyle in [yssSingleQuoted, yssDoubleQuoted]))
+    or (AKind in [ytkFlowSequenceEnd, ytkFlowMappingEnd]);
+  if not (AKind in [ytkStreamStart, ytkStreamEnd, ytkVersionDirective,
     ytkTagDirective, ytkReservedDirective, ytkDocumentEnd, ytkBlockEnd]) then
     FInDocument := True;
 end;
 
-procedure TYAMLScanner.InsertToken(AIndex: Integer; const AToken: TYAMLToken);
+procedure TYAMLScanner.Enqueue(const AToken: TYAMLToken);
 var
-  I, Position: Integer;
+  Slot: Integer;
 begin
-  if FTail = Length(FTokens) then
-    SetLength(FTokens, Length(FTokens) * 2);
+  Slot := NewSlot;  // may move FTokens: reserve before indexing
+  FTokens[Slot] := AToken;
+  NoteToken(AToken.Kind, AToken.Style);
+end;
+
+{ Queues a token that carries no text }
+procedure TYAMLScanner.AddToken(AKind: TYAMLTokenKind; const AStart, AEnd: TYAMLMark);
+var
+  Slot: Integer;
+begin
+  Slot := NewSlot;  // may move FTokens: reserve before indexing
+  with FTokens[Slot] do
+  begin
+    Kind := AKind;
+    StartMark := AStart;
+    EndMark := AEnd;
+  end;
+  NoteToken(AKind, yssAny);
+end;
+
+{ Inserts a token that carries no text AIndex places after the head }
+procedure TYAMLScanner.InsertToken(AIndex: Integer; AKind: TYAMLTokenKind; const AMark: TYAMLMark);
+var
+  Position: Integer;
+begin
+  NewSlot;
   Position := FHead + AIndex;
-  for I := FTail downto Position + 1 do
-    FTokens[I] := FTokens[I - 1];
-  FTokens[Position] := AToken;
-  Inc(FTail);
+  { Shift the raw bytes up one slot, then clear the vacated slot without
+    releasing what moved out of it }
+  if FTail - 1 > Position then
+    Move(FTokens[Position], FTokens[Position + 1], (FTail - 1 - Position) * SizeOf(TYAMLToken));
+  FillChar(FTokens[Position], SizeOf(TYAMLToken), 0);
+  with FTokens[Position] do
+  begin
+    Kind := AKind;
+    StartMark := AMark;
+    EndMark := AMark;
+  end;
 end;
 
 procedure TYAMLScanner.FetchMoreTokens;
@@ -641,9 +746,9 @@ begin
     Inc(FIndentCount);
     FIndent := AColumn;
     if ANumber = -1 then
-      Enqueue(NewToken(AKind, AMark, AMark))
+      AddToken(AKind, AMark, AMark)
     else
-      InsertToken(ANumber - FTokensParsed, NewToken(AKind, AMark, AMark));
+      InsertToken(ANumber - FTokensParsed, AKind, AMark);
   end;
 end;
 
@@ -653,7 +758,7 @@ begin
     Exit;
   while FIndent > AColumn do
   begin
-    Enqueue(NewToken(ytkBlockEnd, Mark, Mark));
+    AddToken(ytkBlockEnd, Mark, Mark);
     Dec(FIndentCount);
     FIndent := FIndents[FIndentCount];
   end;
@@ -763,7 +868,7 @@ begin
   FIndent := -1;
   FSimpleKeyAllowed := True;
   FStreamStartProduced := True;
-  Enqueue(NewToken(ytkStreamStart, Mark, Mark));
+  AddToken(ytkStreamStart, Mark, Mark);
 end;
 
 procedure TYAMLScanner.FetchStreamEnd;
@@ -779,7 +884,7 @@ begin
   end;
   FSimpleKeyAllowed := False;
   FStreamEndProduced := True;
-  Enqueue(NewToken(ytkStreamEnd, Mark, Mark));
+  AddToken(ytkStreamEnd, Mark, Mark);
 end;
 
 procedure TYAMLScanner.FetchDirective;
@@ -801,7 +906,7 @@ begin
   Advance;
   Advance;
   Advance;
-  Enqueue(NewToken(AKind, StartMark, Mark));
+  AddToken(AKind, StartMark, Mark);
   FInDocument := AKind = ytkDocumentStart;
 end;
 
@@ -817,7 +922,7 @@ begin
   FSimpleKeyAllowed := True;
   StartMark := Mark;
   Advance;
-  Enqueue(NewToken(AKind, StartMark, Mark));
+  AddToken(AKind, StartMark, Mark);
 end;
 
 procedure TYAMLScanner.FetchFlowCollectionEnd(AKind: TYAMLTokenKind);
@@ -829,7 +934,7 @@ begin
   FSimpleKeyAllowed := False;
   StartMark := Mark;
   Advance;
-  Enqueue(NewToken(AKind, StartMark, Mark));
+  AddToken(AKind, StartMark, Mark);
 end;
 
 procedure TYAMLScanner.FetchFlowEntry;
@@ -840,7 +945,7 @@ begin
   FSimpleKeyAllowed := True;
   StartMark := Mark;
   Advance;
-  Enqueue(NewToken(ytkFlowEntry, StartMark, Mark));
+  AddToken(ytkFlowEntry, StartMark, Mark);
 end;
 
 procedure TYAMLScanner.FetchBlockEntry;
@@ -861,7 +966,7 @@ begin
   FSimpleKeyAllowed := True;
   StartMark := Mark;
   Advance;
-  Enqueue(NewToken(ytkBlockEntry, StartMark, Mark));
+  AddToken(ytkBlockEntry, StartMark, Mark);
 end;
 
 procedure TYAMLScanner.FetchKey;
@@ -882,7 +987,7 @@ begin
   FSimpleKeyAllowed := FFlowLevel = 0;
   StartMark := Mark;
   Advance;
-  Enqueue(NewToken(ytkKey, StartMark, Mark));
+  AddToken(ytkKey, StartMark, Mark);
 end;
 
 procedure TYAMLScanner.FetchValue;
@@ -897,7 +1002,7 @@ begin
       ErrorAt(TabIndentMessage, Key.Mark);
     if Key.AfterTab and (FFlowLevel = 0) then
       ErrorAt(TabSeparationMessage, Key.Mark);
-    InsertToken(Key.TokenNumber - FTokensParsed, NewToken(ytkKey, Key.Mark, Key.Mark));
+    InsertToken(Key.TokenNumber - FTokensParsed, ytkKey, Key.Mark);
     RollIndent(Key.Column, Key.TokenNumber, ytkBlockMappingStart, Key.Mark);
     FSimpleKeys[FFlowLevel].Possible := False;
     FSimpleKeyAllowed := False;
@@ -916,7 +1021,7 @@ begin
   end;
   StartMark := Mark;
   Advance;
-  Enqueue(NewToken(ytkValue, StartMark, Mark));
+  AddToken(ytkValue, StartMark, Mark);
 end;
 
 procedure TYAMLScanner.FetchAnchor(AKind: TYAMLTokenKind);
@@ -979,7 +1084,7 @@ begin
   if Name.IsEmpty then
     Error('expected a directive name');
 
-  Result := NewToken(ytkReservedDirective, StartMark, StartMark);
+  ResetToken(Result, ytkReservedDirective, StartMark, StartMark);
   if Name.Text = 'YAML' then
   begin
     Result.Kind := ytkVersionDirective;
@@ -1129,7 +1234,7 @@ begin
   end;
   if not (IsBlankZ(Ch(0)) or ((FFlowLevel > 0) and (Ch(0) in [',', ']', '}']))) then
     Error('expected whitespace after a tag');
-  Result := NewToken(ytkTag, StartMark, Mark);
+  ResetToken(Result, ytkTag, StartMark, Mark);
   Result.Handle := Handle;
   Result.Suffix := Suffix;
 end;
@@ -1149,7 +1254,7 @@ begin
       Error('expected an anchor name after ''&''')
     else
       Error('expected an alias name after ''*''');
-  Result := NewToken(AKind, StartMark, Mark);
+  ResetToken(Result, AKind, StartMark, Mark);
   Result.Value := Buffer.Text;
 end;
 
@@ -1256,7 +1361,7 @@ begin
   if Chomping = 1 then
     FBuffer.Add(FTrailing.Text);
 
-  Result := NewToken(ytkScalar, StartMark, Mark);
+  ResetToken(Result, ytkScalar, StartMark, Mark);
   Result.Value := FBuffer.Text;
   if ALiteral then
     Result.Style := yssLiteral
@@ -1424,7 +1529,7 @@ begin
     or ((FFlowLevel > 0) and (Ch(0) in [',', ']', '}']))) then
     Error('expected whitespace, a comment or a line break after a quoted scalar');
 
-  Result := NewToken(ytkScalar, StartMark, Mark);
+  ResetToken(Result, ytkScalar, StartMark, Mark);
   Result.Value := FBuffer.Text;
   if ASingle then
     Result.Style := yssSingleQuoted
@@ -1491,6 +1596,8 @@ var
   StartMark, EndMark: TYAMLMark;
   LeadingBlanks, CountingSpaces: Boolean;
   Indent, LineSpaces, Effective: Integer;
+  RunStart: SizeInt;
+  C: Char;
 begin
   FBuffer.Clear;
   FTrailing.Clear;
@@ -1531,7 +1638,14 @@ begin
         FSpaces.Clear;
       end;
 
-      CopyChar(FBuffer);
+      { Copy the run of characters up to the next blank or indicator at once }
+      RunStart := FPos;
+      repeat
+        Advance;
+        C := Ch(0);
+      until IsBlankZ(C) or ((C = ':') and (IsBlankZ(Ch(1)) or ((FFlowLevel > 0) and IsFlowIndicator(Ch(1)))))
+        or ((FFlowLevel > 0) and IsFlowIndicator(C));
+      FBuffer.AddBytes(FInput, RunStart, FPos - RunStart);
       EndMark := Mark;
     end;
 
@@ -1580,7 +1694,7 @@ begin
   if LeadingBlanks then
     FSimpleKeyAllowed := True;
 
-  Result := NewToken(ytkScalar, StartMark, EndMark);
+  ResetToken(Result, ytkScalar, StartMark, EndMark);
   Result.Value := FBuffer.Text;
   Result.Style := yssPlain;
 end;

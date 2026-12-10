@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - 'feature/**'  # stacked pull requests
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -166,15 +167,26 @@ jobs:
         if: runner.os == 'Windows'
         run: .\tests\TestRunner.exe --all --format=plain
 
-      - name: Build examples from scratch
+      - name: Build and run examples
         shell: bash
         run: |
           shopt -s nullglob
           for project in examples/*/*.lpi; do
-            echo "::group::$project"
+            name=$(basename "$project" .lpi)
+            echo "::group::$name"
             lazbuild --build-all --build-mode=Release "$project"
+            exe="./examples/$name/$name"
+            if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+            "$exe"
             echo "::endgroup::"
           done
+
+      - name: Build and run benchmark (1 MB smoke run)
+        shell: bash
+        run: |
+          mkdir -p bench/lib
+          fpc -O3 -Fusrc -FUbench/lib -FEbench bench/Benchmark.lpr
+          ./bench/Benchmark 1
 
   build-and-test-macos:
     name: FPC 3.2.2 / macos-latest (experimental)

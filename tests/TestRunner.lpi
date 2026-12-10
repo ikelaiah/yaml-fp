@@ -122,6 +122,16 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestCaseEmitter"/>
       </Unit>
+      <Unit>
+        <Filename Value="TestCaseUsability.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestCaseUsability"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestCaseJSON.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestCaseJSON"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

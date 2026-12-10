@@ -40,3 +40,14 @@ tests/conformance/YAMLTestSuite
 # Conformance suite checkout
 tests/conformance/yaml-test-suite/
 tests/fuzz/FuzzParser
+
+# Example binaries (sources and data stay tracked)
+examples/*/*
+!examples/*/*.lpi
+!examples/*/*.lpr
+!examples/*/*.yaml
+!examples/*/*.yml
+
+# Benchmark binaries
+bench/*
+!bench/*.lpr

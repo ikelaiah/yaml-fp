@@ -1,0 +1,17 @@
+# Shared settings with an anchor (&), reused with an alias (*) and a merge key (<<)
+defaults: &defaults
+  adapter: postgres
+  host: localhost
+  pool: 5
+
+development:
+  <<: *defaults
+  database: dev_db
+
+test:
+  <<: *defaults
+  database: test_db
+  pool: 2           # the mapping's own keys win over merged ones
+
+admins: &admins [alice, bob]
+owners: *admins

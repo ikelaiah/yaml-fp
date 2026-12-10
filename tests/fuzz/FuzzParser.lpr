@@ -5,7 +5,8 @@ program FuzzParser;
   input must parse or raise EYAMLParserException: no other exception, no
   runaway token or event stream. Every input that parses is written back by
   the emitter, from its events and from its node tree, and must re-read to the
-  same events. Build with range and overflow checks and heaptrc.
+  same events. Each document is also converted to JSON and back, and the YAML
+  that comes back must parse. Build with range and overflow checks and heaptrc.
 
   Usage: FuzzParser [suite-dir]
   With a yaml-test-suite checkout, every prefix of every in.yaml and random
@@ -16,7 +17,7 @@ program FuzzParser;
 
 uses
   SysUtils, Classes, YAML.Types, YAML.Scanner, YAML.Parser, YAML.Composer, YAML.Emitter,
-  YAML.Serializer;
+  YAML.Serializer, YAML.JSON;
 
 const
   Corpus: array[0..19] of string = (
@@ -118,6 +119,7 @@ begin
   try ANode.AsInteger; except on E: EYAMLException do ; end;
   try ANode.AsFloat; except on E: EYAMLException do ; end;
   try ANode.AsBoolean; except on E: EYAMLException do ; end;
+  try ANode.AsDateTime; except on E: EYAMLException do ; end;
   ANode.ResolvedTag;
   ANode.IsNull;
   if ANode is TYAMLSequence then
@@ -135,6 +137,29 @@ begin
   end;
 end;
 
+{ YAML -> JSON may refuse (no JSON form, too many aliases); what it writes
+  must come back through JSON -> YAML as YAML that parses }
+procedure ConvertToJSON(ANode: TYAMLNode);
+var
+  Options: TYAMLJSONOptions;
+  JSON: string;
+begin
+  Options := DefaultYAMLJSONOptions;
+  Options.MaxAliasExpansion := 10000;
+  try
+    JSON := YAMLToJSON(ANode, Options);
+  except
+    on E: EYAMLException do
+      Exit;
+  end;
+  try
+    ComposeYAMLAll(JSONTextToYAML(JSON), DefaultYAMLParseOptions).Free;
+  except
+    on E: Exception do
+      Crash('json round trip', E, JSON);
+  end;
+end;
+
 procedure Compose(const AInput: string);
 var
   Stream: TYAMLStream;
@@ -144,7 +169,10 @@ begin
     Stream := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
     try
       for I := 0 to Stream.Count - 1 do
+      begin
         Walk(Stream[I].Root, 0);
+        ConvertToJSON(Stream[I].Root);
+      end;
     finally
       Stream.Free;
     end;

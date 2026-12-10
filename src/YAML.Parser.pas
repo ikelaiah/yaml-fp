@@ -102,27 +102,27 @@ type
     function PopMark: TYAMLMark;
     function TopMark: TYAMLMark;
     procedure Error(const AReason: string; const AMark: TYAMLMark);
-    function NewEvent(AKind: TYAMLEventKind; const AStart, AEnd: TYAMLMark): TYAMLEvent;
-    function EmptyScalar(const AMark: TYAMLMark): TYAMLEvent;
+    procedure InitEvent(var AEvent: TYAMLEvent; AKind: TYAMLEventKind; const AStart, AEnd: TYAMLMark);
+    procedure InitEmptyScalar(var AEvent: TYAMLEvent; const AMark: TYAMLMark);
     function ResolveTag(const AToken: TYAMLToken): string;
     procedure ProcessDirectives(var AEvent: TYAMLEvent);
 
-    function ParseNext: TYAMLEvent;
-    function ParseStreamStart: TYAMLEvent;
-    function ParseDocumentStart: TYAMLEvent;
-    function ParseDocumentContent: TYAMLEvent;
-    function ParseDocumentEnd: TYAMLEvent;
-    function ParseNode(ABlock, AIndentlessSequence: Boolean): TYAMLEvent;
-    function ParseBlockSequenceEntry(AFirst: Boolean): TYAMLEvent;
-    function ParseIndentlessSequenceEntry: TYAMLEvent;
-    function ParseBlockMappingKey(AFirst: Boolean): TYAMLEvent;
-    function ParseBlockMappingValue: TYAMLEvent;
-    function ParseFlowSequenceEntry(AFirst: Boolean): TYAMLEvent;
-    function ParseFlowSequenceEntryMappingKey: TYAMLEvent;
-    function ParseFlowSequenceEntryMappingValue: TYAMLEvent;
-    function ParseFlowSequenceEntryMappingEnd: TYAMLEvent;
-    function ParseFlowMappingKey(AFirst: Boolean): TYAMLEvent;
-    function ParseFlowMappingValue(AEmpty: Boolean): TYAMLEvent;
+    procedure ParseNext(var AEvent: TYAMLEvent);
+    procedure ParseStreamStart(var AEvent: TYAMLEvent);
+    procedure ParseDocumentStart(var AEvent: TYAMLEvent);
+    procedure ParseDocumentContent(var AEvent: TYAMLEvent);
+    procedure ParseDocumentEnd(var AEvent: TYAMLEvent);
+    procedure ParseNode(ABlock, AIndentlessSequence: Boolean; var AEvent: TYAMLEvent);
+    procedure ParseBlockSequenceEntry(AFirst: Boolean; var AEvent: TYAMLEvent);
+    procedure ParseIndentlessSequenceEntry(var AEvent: TYAMLEvent);
+    procedure ParseBlockMappingKey(AFirst: Boolean; var AEvent: TYAMLEvent);
+    procedure ParseBlockMappingValue(var AEvent: TYAMLEvent);
+    procedure ParseFlowSequenceEntry(AFirst: Boolean; var AEvent: TYAMLEvent);
+    procedure ParseFlowSequenceEntryMappingKey(var AEvent: TYAMLEvent);
+    procedure ParseFlowSequenceEntryMappingValue(var AEvent: TYAMLEvent);
+    procedure ParseFlowSequenceEntryMappingEnd(var AEvent: TYAMLEvent);
+    procedure ParseFlowMappingKey(AFirst: Boolean; var AEvent: TYAMLEvent);
+    procedure ParseFlowMappingValue(AEmpty: Boolean; var AEvent: TYAMLEvent);
   public
     { Creates a parser over YAML input
       @param AInput The raw input; UTF-8, UTF-16 or UTF-32, with or without a byte order mark
@@ -135,6 +135,10 @@ type
     { Returns the next event without consuming it
       @raises EYAMLParserException on invalid YAML }
     function Peek: TYAMLEvent;
+    { The source line at AMark with a caret under it, for error messages
+      @param AMark A position from an event of this parser
+      @returns Two lines, or '' }
+    function Snippet(const AMark: TYAMLMark): string;
   end;
 
 { Parses YAML input into the complete list of its events
@@ -297,14 +301,14 @@ begin
     FPeekedEvent := Default(TYAMLEvent);
   end
   else
-    Result := ParseNext;
+    ParseNext(Result);
 end;
 
 function TYAMLParser.Peek: TYAMLEvent;
 begin
   if not FPeeked then
   begin
-    FPeekedEvent := ParseNext;
+    ParseNext(FPeekedEvent);
     FPeeked := True;
   end;
   Result := FPeekedEvent;
@@ -347,21 +351,36 @@ end;
 
 procedure TYAMLParser.Error(const AReason: string; const AMark: TYAMLMark);
 begin
-  raise EYAMLParserException.Create(AReason, AMark);
+  raise EYAMLParserException.Create(AReason, AMark, FScanner.Snippet(AMark));
 end;
 
-function TYAMLParser.NewEvent(AKind: TYAMLEventKind; const AStart, AEnd: TYAMLMark): TYAMLEvent;
+function TYAMLParser.Snippet(const AMark: TYAMLMark): string;
 begin
-  Result := Default(TYAMLEvent);
-  Result.Kind := AKind;
-  Result.StartMark := AStart;
-  Result.EndMark := AEnd;
+  Result := FScanner.Snippet(AMark);
 end;
 
-function TYAMLParser.EmptyScalar(const AMark: TYAMLMark): TYAMLEvent;
+{ Sets every field of AEvent: a kind and position, nothing else.
+  Events are filled in place: copying records with strings is slow. }
+procedure TYAMLParser.InitEvent(var AEvent: TYAMLEvent; AKind: TYAMLEventKind; const AStart, AEnd: TYAMLMark);
 begin
-  Result := NewEvent(yevScalar, AMark, AMark);
-  Result.Style := yssPlain;
+  AEvent.Kind := AKind;
+  AEvent.StartMark := AStart;
+  AEvent.EndMark := AEnd;
+  AEvent.Anchor := '';
+  AEvent.Tag := '';
+  AEvent.Value := '';
+  AEvent.Style := Low(TYAMLScalarStyle);
+  AEvent.Flow := False;
+  AEvent.Implicit := False;
+  AEvent.VersionMajor := 0;
+  AEvent.VersionMinor := 0;
+  AEvent.TagDirectives := nil;
+end;
+
+procedure TYAMLParser.InitEmptyScalar(var AEvent: TYAMLEvent; const AMark: TYAMLMark);
+begin
+  InitEvent(AEvent, yevScalar, AMark, AMark);
+  AEvent.Style := yssPlain;
 end;
 
 function TYAMLParser.ResolveTag(const AToken: TYAMLToken): string;
@@ -441,52 +460,55 @@ end;
 
 { State machine }
 
-function TYAMLParser.ParseNext: TYAMLEvent;
+procedure TYAMLParser.ParseNext(var AEvent: TYAMLEvent);
 begin
   if FDone then
-    Exit(NewEvent(yevStreamEnd, Default(TYAMLMark), Default(TYAMLMark)));
-  case FState of
-    psStreamStart: Result := ParseStreamStart;
-    psImplicitDocumentStart, psDocumentStart: Result := ParseDocumentStart;
-    psDocumentContent: Result := ParseDocumentContent;
-    psDocumentEnd: Result := ParseDocumentEnd;
-    psBlockNode: Result := ParseNode(True, False);
-    psBlockNodeOrIndentlessSequence: Result := ParseNode(True, True);
-    psFlowNode: Result := ParseNode(False, False);
-    psBlockSequenceFirstEntry: Result := ParseBlockSequenceEntry(True);
-    psBlockSequenceEntry: Result := ParseBlockSequenceEntry(False);
-    psIndentlessSequenceEntry: Result := ParseIndentlessSequenceEntry;
-    psBlockMappingFirstKey: Result := ParseBlockMappingKey(True);
-    psBlockMappingKey: Result := ParseBlockMappingKey(False);
-    psBlockMappingValue: Result := ParseBlockMappingValue;
-    psFlowSequenceFirstEntry: Result := ParseFlowSequenceEntry(True);
-    psFlowSequenceEntry: Result := ParseFlowSequenceEntry(False);
-    psFlowSequenceEntryMappingKey: Result := ParseFlowSequenceEntryMappingKey;
-    psFlowSequenceEntryMappingValue: Result := ParseFlowSequenceEntryMappingValue;
-    psFlowSequenceEntryMappingEnd: Result := ParseFlowSequenceEntryMappingEnd;
-    psFlowMappingFirstKey: Result := ParseFlowMappingKey(True);
-    psFlowMappingKey: Result := ParseFlowMappingKey(False);
-    psFlowMappingValue: Result := ParseFlowMappingValue(False);
-    psFlowMappingEmptyValue: Result := ParseFlowMappingValue(True);
-  else
-    Result := NewEvent(yevStreamEnd, Default(TYAMLMark), Default(TYAMLMark));
+  begin
+    InitEvent(AEvent, yevStreamEnd, Default(TYAMLMark), Default(TYAMLMark));
+    Exit;
   end;
-  if Result.Kind = yevStreamEnd then
+  case FState of
+    psStreamStart: ParseStreamStart(AEvent);
+    psImplicitDocumentStart, psDocumentStart: ParseDocumentStart(AEvent);
+    psDocumentContent: ParseDocumentContent(AEvent);
+    psDocumentEnd: ParseDocumentEnd(AEvent);
+    psBlockNode: ParseNode(True, False, AEvent);
+    psBlockNodeOrIndentlessSequence: ParseNode(True, True, AEvent);
+    psFlowNode: ParseNode(False, False, AEvent);
+    psBlockSequenceFirstEntry: ParseBlockSequenceEntry(True, AEvent);
+    psBlockSequenceEntry: ParseBlockSequenceEntry(False, AEvent);
+    psIndentlessSequenceEntry: ParseIndentlessSequenceEntry(AEvent);
+    psBlockMappingFirstKey: ParseBlockMappingKey(True, AEvent);
+    psBlockMappingKey: ParseBlockMappingKey(False, AEvent);
+    psBlockMappingValue: ParseBlockMappingValue(AEvent);
+    psFlowSequenceFirstEntry: ParseFlowSequenceEntry(True, AEvent);
+    psFlowSequenceEntry: ParseFlowSequenceEntry(False, AEvent);
+    psFlowSequenceEntryMappingKey: ParseFlowSequenceEntryMappingKey(AEvent);
+    psFlowSequenceEntryMappingValue: ParseFlowSequenceEntryMappingValue(AEvent);
+    psFlowSequenceEntryMappingEnd: ParseFlowSequenceEntryMappingEnd(AEvent);
+    psFlowMappingFirstKey: ParseFlowMappingKey(True, AEvent);
+    psFlowMappingKey: ParseFlowMappingKey(False, AEvent);
+    psFlowMappingValue: ParseFlowMappingValue(False, AEvent);
+    psFlowMappingEmptyValue: ParseFlowMappingValue(True, AEvent);
+  else
+    InitEvent(AEvent, yevStreamEnd, Default(TYAMLMark), Default(TYAMLMark));
+  end;
+  if AEvent.Kind = yevStreamEnd then
     FDone := True;
 end;
 
-function TYAMLParser.ParseStreamStart: TYAMLEvent;
+procedure TYAMLParser.ParseStreamStart(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Next;
-  Result := NewEvent(yevStreamStart, Token.StartMark, Token.EndMark);
+  Token := FScanner.NextInfo;
+  InitEvent(AEvent, yevStreamStart, Token.StartMark, Token.EndMark);
   FState := psImplicitDocumentStart;
 end;
 
-function TYAMLParser.ParseDocumentStart: TYAMLEvent;
+procedure TYAMLParser.ParseDocumentStart(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
   { Stray '...' markers between documents are allowed }
   while FScanner.PeekKind = ytkDocumentEnd do
@@ -494,29 +516,29 @@ begin
     FScanner.Skip;
     FAllowBareDocument := True;
   end;
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   FAnchors.Clear;
   FDocumentStartLine := -1;
 
   if FAllowBareDocument and not (Token.Kind in [ytkVersionDirective, ytkTagDirective,
     ytkReservedDirective, ytkDocumentStart, ytkStreamEnd]) then
   begin
-    Result := NewEvent(yevDocumentStart, Token.StartMark, Token.StartMark);
-    ProcessDirectives(Result);
-    Result.Implicit := True;
+    InitEvent(AEvent, yevDocumentStart, Token.StartMark, Token.StartMark);
+    ProcessDirectives(AEvent);
+    AEvent.Implicit := True;
     PushState(psDocumentEnd);
     FState := psBlockNode;
   end
   else if Token.Kind <> ytkStreamEnd then
   begin
-    Result := NewEvent(yevDocumentStart, Token.StartMark, Token.StartMark);
-    ProcessDirectives(Result);
-    Token := FScanner.Peek;
+    InitEvent(AEvent, yevDocumentStart, Token.StartMark, Token.StartMark);
+    ProcessDirectives(AEvent);
+    Token := FScanner.PeekInfo;
     if Token.Kind <> ytkDocumentStart then
       Error('did not find expected ''---'' document start', Token.StartMark);
     FScanner.Skip;
-    Result.EndMark := Token.EndMark;
-    Result.Implicit := False;
+    AEvent.EndMark := Token.EndMark;
+    AEvent.Implicit := False;
     FDocumentStartLine := Token.StartMark.Line;
     PushState(psDocumentEnd);
     FState := psDocumentContent;
@@ -524,38 +546,38 @@ begin
   else
   begin
     FScanner.Skip;
-    Result := NewEvent(yevStreamEnd, Token.StartMark, Token.EndMark);
+    InitEvent(AEvent, yevStreamEnd, Token.StartMark, Token.EndMark);
     FState := psEnd;
   end;
 end;
 
-function TYAMLParser.ParseDocumentContent: TYAMLEvent;
+procedure TYAMLParser.ParseDocumentContent(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if Token.Kind in [ytkVersionDirective, ytkTagDirective, ytkReservedDirective,
     ytkDocumentStart, ytkDocumentEnd, ytkStreamEnd] then
   begin
     FState := PopState;
-    Result := EmptyScalar(Token.StartMark);
+    InitEmptyScalar(AEvent, Token.StartMark);
   end
   else
-    Result := ParseNode(True, False);
+    ParseNode(True, False, AEvent);
 end;
 
-function TYAMLParser.ParseDocumentEnd: TYAMLEvent;
+procedure TYAMLParser.ParseDocumentEnd(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
-  Result := NewEvent(yevDocumentEnd, Token.StartMark, Token.StartMark);
-  Result.Implicit := True;
+  Token := FScanner.PeekInfo;
+  InitEvent(AEvent, yevDocumentEnd, Token.StartMark, Token.StartMark);
+  AEvent.Implicit := True;
   if Token.Kind = ytkDocumentEnd then
   begin
     FScanner.Skip;
-    Result.EndMark := Token.EndMark;
-    Result.Implicit := False;
+    AEvent.EndMark := Token.EndMark;
+    AEvent.Implicit := False;
     if (FScanner.PeekKind <> ytkStreamEnd)
       and (FScanner.Peek.StartMark.Line = Token.StartMark.Line) then
       Error('content is not allowed after ''...'' on the same line', FScanner.Peek.StartMark);
@@ -563,12 +585,12 @@ begin
   else if not (Token.Kind in [ytkDocumentStart, ytkStreamEnd]) then
     Error(Format('did not find expected end of document, found %s',
       [YAMLTokenKindName(Token.Kind)]), Token.StartMark);
-  FAllowBareDocument := not Result.Implicit;
+  FAllowBareDocument := not AEvent.Implicit;
   FDocumentStartLine := -1;
   FState := psDocumentStart;
 end;
 
-function TYAMLParser.ParseNode(ABlock, AIndentlessSequence: Boolean): TYAMLEvent;
+procedure TYAMLParser.ParseNode(ABlock, AIndentlessSequence: Boolean; var AEvent: TYAMLEvent);
 var
   Token: TYAMLToken;
   StartMark, EndMark: TYAMLMark;
@@ -582,8 +604,8 @@ begin
     if FAnchors.IndexOf(Token.Value) < 0 then
       Error(Format('found undefined alias "%s"', [Token.Value]), Token.StartMark);
     FState := PopState;
-    Result := NewEvent(yevAlias, Token.StartMark, Token.EndMark);
-    Result.Anchor := Token.Value;
+    InitEvent(AEvent, yevAlias, Token.StartMark, Token.EndMark);
+    AEvent.Anchor := Token.Value;
     Exit;
   end;
 
@@ -624,27 +646,27 @@ begin
 
   if AIndentlessSequence and (Token.Kind = ytkBlockEntry) then
   begin
-    Result := NewEvent(yevSequenceStart, StartMark, Token.EndMark);
+    InitEvent(AEvent, yevSequenceStart, StartMark, Token.EndMark);
     FState := psIndentlessSequenceEntry;
   end
   else if Token.Kind = ytkScalar then
   begin
     FScanner.Skip;
-    Result := NewEvent(yevScalar, StartMark, Token.EndMark);
-    Result.Value := Token.Value;
-    Result.Style := Token.Style;
+    InitEvent(AEvent, yevScalar, StartMark, Token.EndMark);
+    AEvent.Value := Token.Value;
+    AEvent.Style := Token.Style;
     FState := PopState;
   end
   else if Token.Kind = ytkFlowSequenceStart then
   begin
-    Result := NewEvent(yevSequenceStart, StartMark, Token.EndMark);
-    Result.Flow := True;
+    InitEvent(AEvent, yevSequenceStart, StartMark, Token.EndMark);
+    AEvent.Flow := True;
     FState := psFlowSequenceFirstEntry;
   end
   else if Token.Kind = ytkFlowMappingStart then
   begin
-    Result := NewEvent(yevMappingStart, StartMark, Token.EndMark);
-    Result.Flow := True;
+    InitEvent(AEvent, yevMappingStart, StartMark, Token.EndMark);
+    AEvent.Flow := True;
     FState := psFlowMappingFirstKey;
   end
   else if ABlock and (Token.Kind in [ytkBlockSequenceStart, ytkBlockMappingStart]) then
@@ -653,19 +675,19 @@ begin
       Error('a block collection cannot start on the same line as ''---''', Token.StartMark);
     if Token.Kind = ytkBlockSequenceStart then
     begin
-      Result := NewEvent(yevSequenceStart, StartMark, Token.EndMark);
+      InitEvent(AEvent, yevSequenceStart, StartMark, Token.EndMark);
       FState := psBlockSequenceFirstEntry;
     end
     else
     begin
-      Result := NewEvent(yevMappingStart, StartMark, Token.EndMark);
+      InitEvent(AEvent, yevMappingStart, StartMark, Token.EndMark);
       FState := psBlockMappingFirstKey;
     end;
   end
   else if (Anchor <> '') or HasTag then
   begin
-    Result := EmptyScalar(StartMark);
-    Result.EndMark := EndMark;
+    InitEmptyScalar(AEvent, StartMark);
+    AEvent.EndMark := EndMark;
     FState := PopState;
   end
   else
@@ -677,73 +699,77 @@ begin
       Error(Format('did not find expected flow node content, found %s',
         [YAMLTokenKindName(Token.Kind)]), Token.StartMark);
   end;
-  Result.Anchor := Anchor;
-  Result.Tag := Tag;
+  AEvent.Anchor := Anchor;
+  AEvent.Tag := Tag;
 end;
 
-function TYAMLParser.ParseBlockSequenceEntry(AFirst: Boolean): TYAMLEvent;
+procedure TYAMLParser.ParseBlockSequenceEntry(AFirst: Boolean; var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
   if AFirst then
   begin
-    Token := FScanner.Next;
+    Token := FScanner.NextInfo;
     PushMark(Token.StartMark);
   end;
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if Token.Kind = ytkBlockEntry then
   begin
     FScanner.Skip;
     if not (FScanner.PeekKind in [ytkBlockEntry, ytkBlockEnd]) then
     begin
       PushState(psBlockSequenceEntry);
-      Exit(ParseNode(True, False));
+      ParseNode(True, False, AEvent);
+      Exit;
     end;
     FState := psBlockSequenceEntry;
-    Exit(EmptyScalar(Token.EndMark));
+    InitEmptyScalar(AEvent, Token.EndMark);
+    Exit;
   end;
   if Token.Kind = ytkBlockEnd then
   begin
     FScanner.Skip;
     FState := PopState;
     PopMark;
-    Exit(NewEvent(yevSequenceEnd, Token.StartMark, Token.EndMark));
+    InitEvent(AEvent, yevSequenceEnd, Token.StartMark, Token.EndMark);
+    Exit;
   end;
-  Result := Default(TYAMLEvent);
   Error(Format('did not find expected ''-'' in block sequence started at line %d, found %s',
     [TopMark.Line, YAMLTokenKindName(Token.Kind)]), Token.StartMark);
 end;
 
-function TYAMLParser.ParseIndentlessSequenceEntry: TYAMLEvent;
+procedure TYAMLParser.ParseIndentlessSequenceEntry(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if Token.Kind = ytkBlockEntry then
   begin
     FScanner.Skip;
     if not (FScanner.PeekKind in [ytkBlockEntry, ytkKey, ytkValue, ytkBlockEnd]) then
     begin
       PushState(psIndentlessSequenceEntry);
-      Exit(ParseNode(True, False));
+      ParseNode(True, False, AEvent);
+      Exit;
     end;
     FState := psIndentlessSequenceEntry;
-    Exit(EmptyScalar(Token.EndMark));
+    InitEmptyScalar(AEvent, Token.EndMark);
+    Exit;
   end;
   FState := PopState;
-  Result := NewEvent(yevSequenceEnd, Token.StartMark, Token.StartMark);
+  InitEvent(AEvent, yevSequenceEnd, Token.StartMark, Token.StartMark);
 end;
 
-function TYAMLParser.ParseBlockMappingKey(AFirst: Boolean): TYAMLEvent;
+procedure TYAMLParser.ParseBlockMappingKey(AFirst: Boolean; var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
   if AFirst then
   begin
-    Token := FScanner.Next;
+    Token := FScanner.NextInfo;
     PushMark(Token.StartMark);
   end;
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   case Token.Kind of
     ytkKey:
       begin
@@ -751,60 +777,65 @@ begin
         if not (FScanner.PeekKind in [ytkKey, ytkValue, ytkBlockEnd]) then
         begin
           PushState(psBlockMappingValue);
-          Exit(ParseNode(True, True));
+          ParseNode(True, True, AEvent);
+          Exit;
         end;
         FState := psBlockMappingValue;
-        Exit(EmptyScalar(Token.EndMark));
+        InitEmptyScalar(AEvent, Token.EndMark);
+        Exit;
       end;
     ytkValue:
       begin
         { Empty key: ': value' }
         FState := psBlockMappingValue;
-        Exit(EmptyScalar(Token.StartMark));
+        InitEmptyScalar(AEvent, Token.StartMark);
+        Exit;
       end;
     ytkBlockEnd:
       begin
         FScanner.Skip;
         FState := PopState;
         PopMark;
-        Exit(NewEvent(yevMappingEnd, Token.StartMark, Token.EndMark));
+        InitEvent(AEvent, yevMappingEnd, Token.StartMark, Token.EndMark);
+        Exit;
       end;
   end;
-  Result := Default(TYAMLEvent);
   Error(Format('did not find expected key in block mapping started at line %d, found %s',
     [TopMark.Line, YAMLTokenKindName(Token.Kind)]), Token.StartMark);
 end;
 
-function TYAMLParser.ParseBlockMappingValue: TYAMLEvent;
+procedure TYAMLParser.ParseBlockMappingValue(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if Token.Kind = ytkValue then
   begin
     FScanner.Skip;
     if not (FScanner.PeekKind in [ytkKey, ytkValue, ytkBlockEnd]) then
     begin
       PushState(psBlockMappingKey);
-      Exit(ParseNode(True, True));
+      ParseNode(True, True, AEvent);
+      Exit;
     end;
     FState := psBlockMappingKey;
-    Exit(EmptyScalar(Token.EndMark));
+    InitEmptyScalar(AEvent, Token.EndMark);
+    Exit;
   end;
   FState := psBlockMappingKey;
-  Result := EmptyScalar(Token.StartMark);
+  InitEmptyScalar(AEvent, Token.StartMark);
 end;
 
-function TYAMLParser.ParseFlowSequenceEntry(AFirst: Boolean): TYAMLEvent;
+procedure TYAMLParser.ParseFlowSequenceEntry(AFirst: Boolean; var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
   if AFirst then
   begin
-    Token := FScanner.Next;
+    Token := FScanner.NextInfo;
     PushMark(Token.StartMark);
   end;
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if Token.Kind <> ytkFlowSequenceEnd then
   begin
     if not AFirst then
@@ -813,89 +844,92 @@ begin
         Error(Format('did not find expected '','' or '']'' in flow sequence started at line %d, found %s',
           [TopMark.Line, YAMLTokenKindName(Token.Kind)]), Token.StartMark);
       FScanner.Skip;
-      Token := FScanner.Peek;
+      Token := FScanner.PeekInfo;
     end;
     if Token.Kind = ytkKey then
     begin
       { Single pair: [a: b] or [? a : b] }
       FScanner.Skip;
       FState := psFlowSequenceEntryMappingKey;
-      Result := NewEvent(yevMappingStart, Token.StartMark, Token.EndMark);
-      Result.Flow := True;
+      InitEvent(AEvent, yevMappingStart, Token.StartMark, Token.EndMark);
+      AEvent.Flow := True;
       Exit;
     end;
     if Token.Kind = ytkValue then
     begin
       { Single pair with an empty key: [: b] }
       FState := psFlowSequenceEntryMappingKey;
-      Result := NewEvent(yevMappingStart, Token.StartMark, Token.StartMark);
-      Result.Flow := True;
+      InitEvent(AEvent, yevMappingStart, Token.StartMark, Token.StartMark);
+      AEvent.Flow := True;
       Exit;
     end;
     if Token.Kind <> ytkFlowSequenceEnd then
     begin
       PushState(psFlowSequenceEntry);
-      Exit(ParseNode(False, False));
+      ParseNode(False, False, AEvent);
+      Exit;
     end;
   end;
   FScanner.Skip;
   FState := PopState;
   PopMark;
-  Result := NewEvent(yevSequenceEnd, Token.StartMark, Token.EndMark);
+  InitEvent(AEvent, yevSequenceEnd, Token.StartMark, Token.EndMark);
 end;
 
-function TYAMLParser.ParseFlowSequenceEntryMappingKey: TYAMLEvent;
+procedure TYAMLParser.ParseFlowSequenceEntryMappingKey(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if not (Token.Kind in [ytkValue, ytkFlowEntry, ytkFlowSequenceEnd]) then
   begin
     PushState(psFlowSequenceEntryMappingValue);
-    Exit(ParseNode(False, False));
+    ParseNode(False, False, AEvent);
+    Exit;
   end;
   FState := psFlowSequenceEntryMappingValue;
-  Result := EmptyScalar(Token.StartMark);
+  InitEmptyScalar(AEvent, Token.StartMark);
 end;
 
-function TYAMLParser.ParseFlowSequenceEntryMappingValue: TYAMLEvent;
+procedure TYAMLParser.ParseFlowSequenceEntryMappingValue(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if Token.Kind = ytkValue then
   begin
     FScanner.Skip;
-    Token := FScanner.Peek;
+    Token := FScanner.PeekInfo;
     if not (Token.Kind in [ytkFlowEntry, ytkFlowSequenceEnd]) then
     begin
       PushState(psFlowSequenceEntryMappingEnd);
-      Exit(ParseNode(False, False));
+      ParseNode(False, False, AEvent);
+      Exit;
     end;
   end;
   FState := psFlowSequenceEntryMappingEnd;
-  Result := EmptyScalar(Token.StartMark);
+  InitEmptyScalar(AEvent, Token.StartMark);
 end;
 
-function TYAMLParser.ParseFlowSequenceEntryMappingEnd: TYAMLEvent;
+procedure TYAMLParser.ParseFlowSequenceEntryMappingEnd(var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   FState := psFlowSequenceEntry;
-  Result := NewEvent(yevMappingEnd, Token.StartMark, Token.StartMark);
+  InitEvent(AEvent, yevMappingEnd, Token.StartMark, Token.StartMark);
 end;
 
-function TYAMLParser.ParseFlowMappingKey(AFirst: Boolean): TYAMLEvent;
+procedure TYAMLParser.ParseFlowMappingKey(AFirst: Boolean; var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
   if AFirst then
   begin
-    Token := FScanner.Next;
+    Token := FScanner.NextInfo;
     PushMark(Token.StartMark);
   end;
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if Token.Kind <> ytkFlowMappingEnd then
   begin
     if not AFirst then
@@ -904,60 +938,66 @@ begin
         Error(Format('did not find expected '','' or ''}'' in flow mapping started at line %d, found %s',
           [TopMark.Line, YAMLTokenKindName(Token.Kind)]), Token.StartMark);
       FScanner.Skip;
-      Token := FScanner.Peek;
+      Token := FScanner.PeekInfo;
     end;
     if Token.Kind = ytkKey then
     begin
       FScanner.Skip;
-      Token := FScanner.Peek;
+      Token := FScanner.PeekInfo;
       if not (Token.Kind in [ytkValue, ytkFlowEntry, ytkFlowMappingEnd]) then
       begin
         PushState(psFlowMappingValue);
-        Exit(ParseNode(False, False));
+        ParseNode(False, False, AEvent);
+        Exit;
       end;
       FState := psFlowMappingValue;
-      Exit(EmptyScalar(Token.StartMark));
+      InitEmptyScalar(AEvent, Token.StartMark);
+      Exit;
     end;
     if Token.Kind = ytkValue then
     begin
       // Empty key in a flow mapping
       FState := psFlowMappingValue;
-      Exit(EmptyScalar(Token.StartMark));
+      InitEmptyScalar(AEvent, Token.StartMark);
+      Exit;
     end;
     if Token.Kind <> ytkFlowMappingEnd then
     begin
       PushState(psFlowMappingEmptyValue);
-      Exit(ParseNode(False, False));
+      ParseNode(False, False, AEvent);
+      Exit;
     end;
   end;
   FScanner.Skip;
   FState := PopState;
   PopMark;
-  Result := NewEvent(yevMappingEnd, Token.StartMark, Token.EndMark);
+  InitEvent(AEvent, yevMappingEnd, Token.StartMark, Token.EndMark);
 end;
 
-function TYAMLParser.ParseFlowMappingValue(AEmpty: Boolean): TYAMLEvent;
+procedure TYAMLParser.ParseFlowMappingValue(AEmpty: Boolean; var AEvent: TYAMLEvent);
 var
-  Token: TYAMLToken;
+  Token: TYAMLTokenInfo;
 begin
-  Token := FScanner.Peek;
+  Token := FScanner.PeekInfo;
   if AEmpty then
   begin
     FState := psFlowMappingKey;
-    Exit(EmptyScalar(Token.StartMark));
+    InitEmptyScalar(AEvent, Token.StartMark);
+    Exit;
   end;
   if Token.Kind = ytkValue then
   begin
     FScanner.Skip;
-    Token := FScanner.Peek;
+    Token := FScanner.PeekInfo;
     if not (Token.Kind in [ytkFlowEntry, ytkFlowMappingEnd]) then
     begin
       PushState(psFlowMappingKey);
-      Exit(ParseNode(False, False));
+      ParseNode(False, False, AEvent);
+      Exit;
     end;
   end;
   FState := psFlowMappingKey;
-  Result := EmptyScalar(Token.StartMark);
+  InitEmptyScalar(AEvent, Token.StartMark);
 end;
 
 end.

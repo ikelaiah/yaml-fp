@@ -13,6 +13,7 @@ flowchart LR
   C <--> V[Resolver]
   C --> T[(node tree)]
   T --> Z[Serializer] -- events --> E[Emitter] --> Y([YAML text])
+  T <--> J[JSON] <--> F([fcl-json])
 ```
 
 | Stage | Unit | Job |
@@ -24,6 +25,7 @@ flowchart LR
 | Resolver | `YAML.Resolver` | Scalar text → null, boolean, integer, float or string |
 | Serializer | `YAML.Serializer` | Node tree → events; quotes strings that would read as another type |
 | Emitter | `YAML.Emitter` | Events → text; picks styles, indents, folds long lines |
+| JSON | `YAML.JSON` | Node tree ↔ `TJSONData`; optional, the only unit that needs fcl-json |
 
 Each stage pulls from the one before it, so a document is never held twice:
 
@@ -42,6 +44,8 @@ sequenceDiagram
   end
   Composer-->>App: TYAMLDocument
 ```
+
+Tokens and events are records holding strings, and copying such a record is slow in FPC. So the scanner keeps a queue of tokens and moves them in and out with `Move`/`FillChar` (slots past the tail never hold strings), and parser routines fill the caller's event in place (`var AEvent`). Routines that only need a token's kind and position use `PeekInfo`/`NextInfo`, which copy no strings.
 
 Entry points by layer:
 
@@ -197,15 +201,16 @@ Layout rules:
 
 | Unit | Lines | Start at | What it shows |
 | --- | --- | --- | --- |
-| `YAML.pas` | ~360 | the interface | The whole public API on one screen |
-| `YAML.Types.pas` | ~1500 | `TYAMLNode` | Node classes, path lookups, ownership |
-| `YAML.Reader.pas` | ~350 | `DecodeYAMLInput` | Encoding detection and UTF-8 validation |
-| `YAML.Scanner.pas` | ~1600 | `FetchNextToken` | Indentation stack, simple keys, scalar scanning |
-| `YAML.Parser.pas` | ~960 | `ParseNext` | A state machine, one routine per grammar rule |
-| `YAML.Composer.pas` | ~440 | `TComposer.Compose` | Building a tree without recursion |
-| `YAML.Resolver.pas` | ~350 | `ResolveYAMLScalar` | The Core, JSON and Failsafe schemas |
+| `YAML.pas` | ~430 | the interface | The whole public API on one screen |
+| `YAML.Types.pas` | ~2000 | `TYAMLNode` | Node classes, path lookups, merge keys, builders, ownership |
+| `YAML.Reader.pas` | ~360 | `DecodeYAMLInput` | Encoding detection and UTF-8 validation |
+| `YAML.Scanner.pas` | ~1700 | `FetchNextToken` | Indentation stack, simple keys, scalar scanning, the token queue |
+| `YAML.Parser.pas` | ~1000 | `ParseNext` | A state machine, one routine per grammar rule |
+| `YAML.Composer.pas` | ~470 | `TComposer.Compose` | Building a tree without recursion |
+| `YAML.Resolver.pas` | ~590 | `ResolveYAMLScalar` | The Core, JSON and Failsafe schemas; floats and timestamps as text |
 | `YAML.Serializer.pas` | ~350 | `WriteScalar` | Keeping a scalar's meaning on the way out |
 | `YAML.Emitter.pas` | ~1400 | `ChooseStyle`, `WriteNode` | Style choice and layout |
+| `YAML.JSON.pas` | ~630 | `TConverter` | Merge keys, alias limits and keys on the way to JSON |
 
 ## How it is tested
 
@@ -213,6 +218,6 @@ Layout rules:
 | --- | --- |
 | [Unit tests](../tests) | Each feature and error message, leak-free under heaptrc |
 | [yaml-test-suite](../tests/conformance/README.md) | Every valid case reads to the expected events and JSON, writes back to identical events, and keeps its meaning with `PreserveStyle` off; every invalid case is rejected |
-| [Fuzzer](../tests/fuzz/FuzzParser.lpr) | Random and truncated inputs never crash, never leak, and always write back to identical events |
+| [Fuzzer](../tests/fuzz/FuzzParser.lpr) | Random and truncated inputs never crash, never leak, always write back to identical events, and survive a trip through JSON |
 
 Coverage details: [Test-Coverage-Overview.md](Test-Coverage-Overview.md).

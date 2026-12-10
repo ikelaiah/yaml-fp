@@ -101,6 +101,13 @@ begin
   raise EYAMLParserException.Create(AReason, AMark);
 end;
 
+{ False for characters YAML never allows in a stream }
+function IsAllowed(ACodePoint: Cardinal): Boolean; inline;
+begin
+  Result := ((ACodePoint >= $20) or (ACodePoint in [9, 10, 13]))
+    and (ACodePoint <> $FFFE) and (ACodePoint <> $FFFF);
+end;
+
 { Rejects characters YAML never allows in a stream }
 procedure CheckAllowed(ACodePoint: Cardinal; const AMark: TYAMLMark);
 begin
@@ -181,6 +188,14 @@ begin
   while I <= N do
   begin
     B := Ord(AData[I]);
+    { Fast path: printable ASCII }
+    if (B >= $20) and (B < $7F) then
+    begin
+      Inc(Tracker.Column);
+      Tracker.PrevCR := False;
+      Inc(I);
+      Continue;
+    end;
     Valid := True;
     if B < $80 then
     begin
@@ -230,7 +245,8 @@ begin
 
     if not Valid then
       Fail('invalid UTF-8 byte sequence', Tracker.Mark(I - 1 - ABOMLength));
-    CheckAllowed(CP, Tracker.Mark(I - 1 - ABOMLength));
+    if not IsAllowed(CP) then
+      CheckAllowed(CP, Tracker.Mark(I - 1 - ABOMLength));
     Tracker.Advance(CP);
     Inc(I, Len);
   end;

@@ -4,7 +4,7 @@ program TestRunner;
 
 uses
   Classes, consoletestrunner, TestCaseYAML, TestCaseScanner, TestCaseParser,
-  TestCaseComposer, TestCaseEmitter;
+  TestCaseComposer, TestCaseEmitter, TestCaseUsability, TestCaseJSON;
 
 var
   Application: TTestRunner;
