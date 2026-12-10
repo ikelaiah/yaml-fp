@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - 'feature/**'  # stacked pull requests
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
