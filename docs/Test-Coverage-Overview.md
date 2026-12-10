@@ -4,7 +4,7 @@ yaml-fp v0.6.0 covers reading (reader, scanner, parser, composer, resolver), wri
 
 ## Project suite
 
-The FPCUnit project contains 136 tests:
+The FPCUnit project contains 137 tests:
 
 - **Scaffold:** version constants, `EYAMLParserException` message, `Reason`, `Line`, `Column`, `Mark`, and the exception hierarchy.
 - **Reader (spec chapter 5):** UTF-8 BOM removal; UTF-16LE/BE and UTF-32LE/BE with and without a BOM; surrogate pairs; unpaired surrogates, invalid and overlong UTF-8, encoded surrogates, truncated sequences and control characters rejected with line and column; encoding detection.
@@ -17,12 +17,12 @@ The FPCUnit project contains 136 tests:
 - **Node API:** mapping `Add`, `Append`, `Find`, `IndexOf`, `Remove`, `Delete`, `Clear`, enumeration order, complex keys; sequence `Add`, `Insert`, `Delete`, range errors; ownership when `Add` or `Insert` raises; positions, styles and flow flags; document root replacement; `TYAMLStream.Extract`; files, streams and missing files.
 - **Writing:** documents, nodes and streams; strings that look like other types quoted, other kinds kept plain or tagged; plain where safe (URLs, inner indicators, Unicode) and quoted where not (indicators, `: `, ` #`, edge white space, document markers); double-quoted escapes for controls, NEL, LS, PS, BOM and C1 characters; tabs; literal blocks with chomping and indentation indicators; folding at the line width; `Indent`, `IndentSequences`, `LineWidth 0`, `PreserveStyle` off; flow collections and wrapping; empty collections and nulls; anchors, aliases and alias keys; alias errors; shorthand, local, verbatim and `%TAG` tags with escaping; directives and document markers; complex and over-long keys; the event emitter and its order checks; invalid UTF-8 and anchor names; files and streams; style round trips; deep nesting.
 - **Builders:** `YAMLMapping`/`YAMLSequence` from Pascal values, nested builders, `nil` as null, strings that keep their meaning when written; argument errors (odd count, pointers, non-node objects, duplicate keys) free every node passed.
-- **Floats:** shortest text that reads back exactly (`100.0`, `1e-05`, `-0.0`, `.inf`); 20,000 random values round-trip through the Core and JSON schemas.
+- **Floats:** shortest text that reads back exactly (`100.0`, `1e-05`, `-0.0`, `.inf`); 20,000 random values round-trip through the Core and JSON schemas; out-of-range text reads as infinity or zero. CI runs the tests on x87 targets (Linux x86-64) too.
 - **Lookups without exceptions:** `TryGetString`, `TryGetInteger`, `TryGetFloat`, `TryGetBoolean`, `TryGetDateTime` on documents and nodes.
 - **Merge keys:** `<<` with one mapping or a list, own keys winning, nested and self merges, 30 levels each merging twice, `!!merge`, quoted `<<` left alone, built mappings, `MergeKeys` off.
 - **Error snippets:** the source line and a caret for scanner, parser and composer errors; tabs, multi-byte characters and long lines.
 - **Timestamps:** dates, times with fractions and zones, blanks before the zone, invalid forms; `AsDateTime`, `GetDateTime`, `YAMLDateTime`.
-- **JSON:** `YAMLToJSON` (indented and one line), keys from scalars, merge keys applied, values with no JSON form, the alias expansion limit, `JSONToYAML`, Unicode escapes, `TJSONData` round trips; `MaxInputBytes`.
+- **JSON:** `YAMLToJSON` (indented and one line), keys from scalars, merge keys applied, values with no JSON form, the alias expansion limit, `JSONToYAML`, Unicode escapes, `TJSONData` round trips; `MaxInputBytes`; the JSON text reader (strict RFC 8259 errors with positions, surrogate pairs, numbers kept as written, `"<<"` kept as a key, duplicate keys past 32 members, the depth limit).
 
 The Debug build runs with `heaptrc`; the gate requires zero errors, zero failures and zero unfreed blocks. CI enforces the leak check on Windows, on Linux whenever heaptrc prints its report, and in the experimental macOS job.
 

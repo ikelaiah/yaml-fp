@@ -22,6 +22,7 @@ type
     procedure Test178_JSONToYAML;
     procedure Test179_Unicode;
     procedure Test180_JSONDataRoundTrip;
+    procedure Test182_JSONTextReader;
   end;
 
 implementation
@@ -283,6 +284,68 @@ begin
   finally
     Doc.Free;
   end;
+end;
+
+{ JSON text is read by yaml-fp itself (no code page conversions): strict
+  RFC 8259, numbers kept as written, '<<' kept as an ordinary key }
+procedure TYAMLJSONTestCase.Test182_JSONTextReader;
+
+  procedure AssertInvalid(const AJSON, AReason: string);
+  begin
+    try
+      JSONTextToYAML(AJSON);
+      Fail('expected an error for ' + AJSON);
+    except
+      on E: EYAMLException do
+        AssertTrue(AJSON + ': ' + E.Message, (Pos('invalid JSON: ', E.Message) = 1) and
+          (Pos(AReason, E.Message) > 0));
+    end;
+  end;
+
+var
+  Text: string;
+  I: Integer;
+begin
+  AssertEquals('numbers keep their text', '- 1e2' + LF + '- -0' + LF + '- 0.50' + LF +
+    '- 123456789012345678901234567890' + LF,
+    JSONTextToYAML('[1e2, -0, 0.50, 123456789012345678901234567890]'));
+  AssertEquals('surrogate pairs', '"'#$F0#$9F#$98#$80' / \b"' + LF,
+    JSONTextToYAML('"\ud83d\ude00 \/ \b"'));
+  AssertEquals('<< is an ordinary key', '''<<'':' + LF + '  a: 1' + LF,
+    JSONTextToYAML('{"<<": {"a": 1}}'));
+  AssertEquals('and stays one on the way back', '{"<<":{"a":1}}',
+    YAMLToJSONCompact(JSONTextToYAML('{"<<": {"a": 1}}')));
+  AssertEquals('byte order mark', 'bom: true' + LF, JSONTextToYAML(#$EF#$BB#$BF'{"bom": true}'));
+  AssertEquals('{}' + LF, JSONTextToYAML(' {} '));
+  AssertEquals('null' + LF, JSONTextToYAML('null'));
+
+  AssertInvalid('[1, 2,]', 'expected a value, found "]" at line 1, column 7');
+  AssertInvalid('{"a": 1,}', 'expected a key in double quotes');
+  AssertInvalid('{a: 1}', 'expected a key in double quotes');
+  AssertInvalid('[01]', 'leading zeros');
+  AssertInvalid('[1.]', 'expected a digit');
+  AssertInvalid('"abc', 'unterminated string');
+  AssertInvalid('"\ud83d x"', 'high surrogate');
+  AssertInvalid('"\ude00"', 'low surrogate');
+  AssertInvalid('"\x"', 'invalid escape');
+  AssertInvalid('"a'#1'b"', 'control character');
+  AssertInvalid('"a'#$FF'b"', 'invalid UTF-8');
+  AssertInvalid('[1] x', 'unexpected text after the value');
+  AssertInvalid('[tru]', 'expected true');
+  AssertInvalid('', 'found the end of the text');
+  AssertInvalid('{"a": 1,' + LF + ' "a": 2}', 'duplicate key "a" at line 2');
+
+  { Past 32 keys, duplicates are found through a sorted index }
+  Text := '{';
+  for I := 1 to 40 do
+    Text := Text + Format('"k%d": %d, ', [I, I]);
+  AssertInvalid(Text + '"k7": 0}', 'duplicate key "k7"');
+  AssertTrue('41 keys', Pos('k41: 41', JSONTextToYAML(Text + '"k41": 41}')) > 0);
+
+  Text := '';
+  for I := 1 to 600 do
+    Text := Text + '[';
+  AssertInvalid(Text, 'nesting deeper than 512 levels');
 end;
 
 initialization

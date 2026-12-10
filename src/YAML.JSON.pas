@@ -9,7 +9,9 @@ unit YAML.JSON;
     - Keys become strings in canonical form: 1 -> "1", 0x1F -> "31", ~ -> "null".
     - No JSON form, so EYAMLException: collection keys, recursive aliases, .inf, .nan.
   JSON -> YAML
-    - Objects become block mappings, arrays block sequences; key order is kept. }
+    - Objects become block mappings, arrays block sequences; key order is kept.
+    - JSON text is read here, not by fcl-json, so no code page conversion can
+      touch it: strict RFC 8259, numbers keep their digits, "<<" stays a key. }
 
 {$mode objfpc}{$H+}{$J-}
 
@@ -57,16 +59,18 @@ function YAMLTextToJSON(const AYAML: RawByteString): string;
   @returns The node; the caller owns it }
 function JSONToYAML(AData: TJSONData): TYAMLNode;
 
-{ Converts JSON text to YAML text
-  @param AJSON The JSON text
+{ Converts JSON text to YAML text. The text is read by yaml-fp itself, strictly
+  to RFC 8259, with no code page conversions: numbers keep their digits, and a
+  "<<" member stays an ordinary key
+  @param AJSON The JSON text: UTF-8, or UTF-16/32 with or without a BOM
   @returns Block-style YAML, ending with a line break
-  @raises EYAMLException on invalid JSON }
+  @raises EYAMLException on invalid JSON, a duplicate key or nesting deeper than 512 }
 function JSONTextToYAML(const AJSON: string): string;
 
 implementation
 
 uses
-  SysUtils, Classes, Math, jsonparser, YAML.Resolver, YAML.Composer, YAML.Serializer;
+  SysUtils, Classes, Math, YAML.Reader, YAML.Resolver, YAML.Composer, YAML.Serializer;
 
 { fcl-json keeps text in UTF8String; yaml-fp keeps UTF-8 bytes in string.
   Relabel the bytes instead of letting the RTL convert them. }
@@ -489,6 +493,16 @@ end;
   fcl-json -> YAML
   --------------------------------------------------------------------------- }
 
+{ A mapping key for the JSON member AName. '<<' is quoted: a JSON member of
+  that name is an ordinary key, not a YAML merge key. }
+function JSONKey(const AName: string): TYAMLScalar;
+begin
+  if AName = '<<' then
+    Result := TYAMLScalar.Create(AName, yskString, yssSingleQuoted)
+  else
+    Result := TYAMLScalar.Create(AName);
+end;
+
 function JSONToYAML(AData: TJSONData): TYAMLNode;
 var
   I: Integer;
@@ -499,7 +513,7 @@ begin
         Result := TYAMLMapping.Create;
         try
           for I := 0 to AData.Count - 1 do
-            TYAMLMapping(Result).Add(FromJSONText(TJSONObject(AData).Names[I]), JSONToYAML(AData.Items[I]));
+            TYAMLMapping(Result).Add(JSONKey(FromJSONText(TJSONObject(AData).Names[I])), JSONToYAML(AData.Items[I]));
         except
           Result.Free;
           raise;
@@ -532,95 +546,396 @@ begin
   end;
 end;
 
-{ FPC 3.2.2's JSON scanner cuts the second of two adjacent \uXXXX escapes
-  short ("\u65e5\u672c" loses bytes). Non-ASCII escapes are decoded here to
-  raw UTF-8, which is valid inside JSON strings, before fcl-json reads the text }
-function DecodeUnicodeEscapes(const AJSON: string): string;
-var
-  Output: TYAMLTextBuffer;
-  I, Next, Len: Integer;
-  InString: Boolean;
-  CodePoint, Low: Cardinal;
+{ ---------------------------------------------------------------------------
+  JSON text -> YAML. Read here rather than by fcl-json: when the system code
+  page is not UTF-8, fcl-json passes strings through UnicodeString, which
+  loses characters on Unix programs without the cwstring unit.
+  --------------------------------------------------------------------------- }
 
-  function Hex4(AAt: Integer; out AValue: Cardinal): Boolean;
+type
+  { Reads RFC 8259 JSON text straight into nodes, byte for byte }
+  TJSONTextReader = class
+  private
+    FText: string;
+    FPos: Integer;
+    FLen: Integer;
+    FDepth: Integer;
+    FBuffer: TYAMLTextBuffer;
+    procedure Fail(const AWhat: string);
+    function Peek: Char; inline;
+    procedure SkipSpace;
+    procedure Expect(AChar: Char);
+    procedure ReadWord(const AWord: string);
+    procedure Enter;
+    function ReadValue: TYAMLNode;
+    function ReadObject: TYAMLMapping;
+    function ReadArray: TYAMLSequence;
+    function ReadString: string;
+    function ReadNumber: TYAMLScalar;
+  public
+    constructor Create(const AText: string);
+    { @returns The one value the text holds; the caller owns it }
+    function ReadDocument: TYAMLNode;
+  end;
+
+constructor TJSONTextReader.Create(const AText: string);
+begin
+  inherited Create;
+  FText := AText;
+  FLen := Length(AText);
+  FPos := 1;
+end;
+
+{ Raises 'invalid JSON: <what> at line L, column C' }
+procedure TJSONTextReader.Fail(const AWhat: string);
+var
+  I, Line, Column: Integer;
+begin
+  Line := 1;
+  Column := 1;
+  for I := 1 to Min(FPos, FLen + 1) - 1 do
+    if FText[I] = #10 then
+    begin
+      Inc(Line);
+      Column := 1;
+    end
+    else if (Ord(FText[I]) and $C0) <> $80 then  // count characters, not bytes
+      Inc(Column);
+  raise EYAMLException.CreateFmt('invalid JSON: %s at line %d, column %d', [AWhat, Line, Column]);
+end;
+
+function TJSONTextReader.Peek: Char;
+begin
+  if FPos <= FLen then
+    Result := FText[FPos]
+  else
+    Result := #0;
+end;
+
+procedure TJSONTextReader.SkipSpace;
+begin
+  while (FPos <= FLen) and (FText[FPos] in [' ', #9, #10, #13]) do
+    Inc(FPos);
+end;
+
+procedure TJSONTextReader.Expect(AChar: Char);
+begin
+  SkipSpace;
+  if Peek <> AChar then
+    Fail(Format('expected "%s"', [AChar]));
+  Inc(FPos);
+end;
+
+procedure TJSONTextReader.ReadWord(const AWord: string);
+begin
+  if Copy(FText, FPos, Length(AWord)) <> AWord then
+    Fail(Format('expected %s', [AWord]));
+  Inc(FPos, Length(AWord));
+end;
+
+{ Called on entering an object or array; Dec(FDepth) on leaving it }
+procedure TJSONTextReader.Enter;
+begin
+  Inc(FDepth);
+  if FDepth > DefaultYAMLParseOptions.MaxDepth then
+    Fail(Format('nesting deeper than %d levels', [DefaultYAMLParseOptions.MaxDepth]));
+end;
+
+function TJSONTextReader.ReadDocument: TYAMLNode;
+begin
+  Result := ReadValue;
+  SkipSpace;
+  if FPos <= FLen then
+  begin
+    Result.Free;
+    Fail('unexpected text after the value');
+  end;
+end;
+
+function TJSONTextReader.ReadValue: TYAMLNode;
+begin
+  Result := nil;
+  SkipSpace;
+  case Peek of
+    '{': Result := ReadObject;
+    '[': Result := ReadArray;
+    '"': Result := YAMLString(ReadString);
+    '-', '0'..'9': Result := ReadNumber;
+    't':
+      begin
+        ReadWord('true');
+        Result := YAMLBoolean(True);
+      end;
+    'f':
+      begin
+        ReadWord('false');
+        Result := YAMLBoolean(False);
+      end;
+    'n':
+      begin
+        ReadWord('null');
+        Result := YAMLNull;
+      end;
+    #0: Fail('expected a value, found the end of the text');
+  else
+    Fail(Format('expected a value, found "%s"', [Peek]));
+  end;
+end;
+
+function TJSONTextReader.ReadObject: TYAMLMapping;
+var
+  Key: string;
+  Keys: TStringList;  // a sorted index once an object grows, for the duplicate check
+  Value: TYAMLNode;
+  I: Integer;
+begin
+  Enter;
+  Inc(FPos);  // '{'
+  Result := TYAMLMapping.Create;
+  Keys := nil;
+  try
+    SkipSpace;
+    if Peek = '}' then
+      Inc(FPos)
+    else
+      repeat
+        SkipSpace;
+        if Peek <> '"' then
+          Fail('expected a key in double quotes');
+        Key := ReadString;
+        if Keys <> nil then
+        begin
+          if Keys.IndexOf(Key) >= 0 then
+            Fail(Format('duplicate key "%s"', [Key]));
+          Keys.Add(Key);
+        end
+        else if Result.IndexOf(Key) >= 0 then
+          Fail(Format('duplicate key "%s"', [Key]))
+        else if Result.Count = 32 then
+        begin
+          Keys := TStringList.Create;
+          Keys.Sorted := True;
+          Keys.CaseSensitive := True;
+          Keys.UseLocale := False;
+          for I := 0 to Result.Count - 1 do
+            Keys.Add(Result.KeyText[I]);
+          Keys.Add(Key);
+        end;
+        Expect(':');
+        Value := ReadValue;
+        Result.Append(JSONKey(Key), Value);
+        SkipSpace;
+        case Peek of
+          ',': Inc(FPos);
+          '}':
+            begin
+              Inc(FPos);
+              Break;
+            end;
+        else
+          Fail('expected "," or "}"');
+        end;
+      until False;
+  except
+    Keys.Free;
+    Result.Free;
+    raise;
+  end;
+  Keys.Free;
+  Dec(FDepth);
+end;
+
+function TJSONTextReader.ReadArray: TYAMLSequence;
+begin
+  Enter;
+  Inc(FPos);  // '['
+  Result := TYAMLSequence.Create;
+  try
+    SkipSpace;
+    if Peek = ']' then
+      Inc(FPos)
+    else
+      repeat
+        Result.Add(ReadValue);
+        SkipSpace;
+        case Peek of
+          ',': Inc(FPos);
+          ']':
+            begin
+              Inc(FPos);
+              Break;
+            end;
+        else
+          Fail('expected "," or "]"');
+        end;
+      until False;
+  except
+    Result.Free;
+    raise;
+  end;
+  Dec(FDepth);
+end;
+
+function TJSONTextReader.ReadString: string;
+
+  function Hex4: Cardinal;
   var
     K: Integer;
   begin
-    AValue := 0;
-    Result := AAt + 3 <= Len;
-    if not Result then
-      Exit;
-    for K := AAt to AAt + 3 do
-      case AJSON[K] of
-        '0'..'9': AValue := AValue * 16 + Cardinal(Ord(AJSON[K]) - Ord('0'));
-        'a'..'f': AValue := AValue * 16 + Cardinal(Ord(AJSON[K]) - Ord('a') + 10);
-        'A'..'F': AValue := AValue * 16 + Cardinal(Ord(AJSON[K]) - Ord('A') + 10);
+    Result := 0;
+    if FPos + 3 > FLen then
+      Fail('a \u escape needs four hex digits');
+    for K := FPos to FPos + 3 do
+      case FText[K] of
+        '0'..'9': Result := Result * 16 + Cardinal(Ord(FText[K]) - Ord('0'));
+        'a'..'f': Result := Result * 16 + Cardinal(Ord(FText[K]) - Ord('a') + 10);
+        'A'..'F': Result := Result * 16 + Cardinal(Ord(FText[K]) - Ord('A') + 10);
       else
-        Exit(False);
+        Fail('a \u escape needs four hex digits');
       end;
+    Inc(FPos, 4);
   end;
 
+var
+  Start: Integer;
+  CodePoint, Low: Cardinal;
 begin
-  Output := Default(TYAMLTextBuffer);
-  Len := Length(AJSON);
-  InString := False;
-  I := 1;
-  while I <= Len do
-  begin
-    if AJSON[I] = '"' then
-      InString := not InString
-    else if InString and (AJSON[I] = '\') and (I < Len) then
-    begin
-      if (AJSON[I + 1] = 'u') and Hex4(I + 2, CodePoint) and (CodePoint >= $80) then
-      begin
-        Next := I + 6;
-        if (CodePoint >= $D800) and (CodePoint <= $DBFF) and (Next + 5 <= Len) and
-          (AJSON[Next] = '\') and (AJSON[Next + 1] = 'u') and Hex4(Next + 2, Low) and
-          (Low >= $DC00) and (Low <= $DFFF) then
+  Inc(FPos);  // opening quote
+  FBuffer.Clear;
+  repeat
+    if FPos > FLen then
+      Fail('unterminated string');
+    case FText[FPos] of
+      '"':
         begin
-          CodePoint := $10000 + ((CodePoint - $D800) shl 10) + (Low - $DC00);
-          Inc(Next, 6);
+          Inc(FPos);
+          Break;
         end;
-        if (CodePoint < $D800) or (CodePoint > $DFFF) then
+      '\':
         begin
-          Output.AddCodePoint(CodePoint);
-          I := Next;
-          Continue;
+          Inc(FPos);
+          if FPos > FLen then
+            Fail('unterminated string');
+          Inc(FPos);
+          case FText[FPos - 1] of
+            '"', '\', '/': FBuffer.Add(FText[FPos - 1]);
+            'b': FBuffer.Add(#8);
+            'f': FBuffer.Add(#12);
+            'n': FBuffer.Add(#10);
+            'r': FBuffer.Add(#13);
+            't': FBuffer.Add(#9);
+            'u':
+              begin
+                CodePoint := Hex4;
+                if (CodePoint >= $D800) and (CodePoint <= $DBFF) then
+                begin
+                  if (Copy(FText, FPos, 2) <> '\u') then
+                    Fail('a high surrogate escape must be followed by a low one');
+                  Inc(FPos, 2);
+                  Low := Hex4;
+                  if (Low < $DC00) or (Low > $DFFF) then
+                    Fail('a high surrogate escape must be followed by a low one');
+                  CodePoint := $10000 + ((CodePoint - $D800) shl 10) + (Low - $DC00);
+                end
+                else if (CodePoint >= $DC00) and (CodePoint <= $DFFF) then
+                  Fail('a low surrogate escape without a high one');
+                FBuffer.AddCodePoint(CodePoint);
+              end;
+          else
+            Fail(Format('invalid escape "\%s"', [FText[FPos - 1]]));
+          end;
         end;
-      end;
-      { Any other escape is copied whole, so an escaped quote stays inside the string }
-      Output.AddBytes(AJSON, I, 2);
-      Inc(I, 2);
-      Continue;
+      #0..#31:
+        Fail('control characters in strings must be escaped');
+    else
+      { Copy the run up to the next quote, backslash or control character }
+      Start := FPos;
+      while (FPos <= FLen) and not (FText[FPos] in ['"', '\', #0..#31]) do
+        Inc(FPos);
+      FBuffer.AddBytes(FText, Start, FPos - Start);
     end;
-    Output.Add(AJSON[I]);
-    Inc(I);
+  until False;
+  Result := FBuffer.Text;
+end;
+
+{ -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?, kept as written:
+  integers of any size stay integers, floats keep their digits }
+function TJSONTextReader.ReadNumber: TYAMLScalar;
+
+  procedure Digits;
+  begin
+    if not (Peek in ['0'..'9']) then
+      Fail('expected a digit');
+    while Peek in ['0'..'9'] do
+      Inc(FPos);
   end;
-  Result := Output.Text;
+
+var
+  Start: Integer;
+  IsFloat: Boolean;
+begin
+  Start := FPos;
+  IsFloat := False;
+  if Peek = '-' then
+    Inc(FPos);
+  if Peek = '0' then
+  begin
+    Inc(FPos);
+    if Peek in ['0'..'9'] then
+      Fail('numbers cannot have leading zeros');
+  end
+  else
+    Digits;
+  if Peek = '.' then
+  begin
+    Inc(FPos);
+    Digits;
+    IsFloat := True;
+  end;
+  if Peek in ['e', 'E'] then
+  begin
+    Inc(FPos);
+    if Peek in ['-', '+'] then
+      Inc(FPos);
+    Digits;
+    IsFloat := True;
+  end;
+  if IsFloat then
+    Result := TYAMLScalar.Create(Copy(FText, Start, FPos - Start), yskFloat)
+  else
+    Result := TYAMLScalar.Create(Copy(FText, Start, FPos - Start), yskInteger);
+end;
+
+{ Reads JSON text into a node
+  @raises EYAMLException on invalid JSON }
+function ReadJSONText(const AJSON: string): TYAMLNode;
+var
+  Text: string;
+  Reader: TJSONTextReader;
+begin
+  try
+    Text := DecodeYAMLInput(AJSON);  // UTF-8 checks; UTF-16/32 and a BOM are accepted
+  except
+    on E: EYAMLParserException do
+      raise EYAMLException.Create('invalid JSON: ' + E.Message);
+  end;
+  Reader := TJSONTextReader.Create(Text);
+  try
+    Result := Reader.ReadDocument;
+  finally
+    Reader.Free;
+  end;
 end;
 
 function JSONTextToYAML(const AJSON: string): string;
 var
-  Data: TJSONData;
   Node: TYAMLNode;
 begin
+  Node := ReadJSONText(AJSON);
   try
-    Data := GetJSON(ToJSONText(DecodeUnicodeEscapes(AJSON)));
-  except
-    on E: EYAMLException do
-      raise;
-    on E: Exception do
-      raise EYAMLException.Create('invalid JSON: ' + E.Message);
-  end;
-  try
-    Node := JSONToYAML(Data);
-    try
-      Result := SerializeYAMLNode(Node, DefaultYAMLEmitOptions);
-    finally
-      Node.Free;
-    end;
+    Result := SerializeYAMLNode(Node, DefaultYAMLEmitOptions);
   finally
-    Data.Free;
+    Node.Free;
   end;
 end;
 

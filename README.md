@@ -199,7 +199,7 @@ WriteLn(YAMLTextToJSON('base: &b {retries: 3}' + LineEnding + 'job: {<<: *b, nam
 | --- | --- |
 | `YAMLToJSON(Node[, Options])`, `YAMLTextToJSON(Text)` | JSON text; merge keys applied, aliases expanded |
 | `YAMLToJSONData(Node[, Options])` | A `TJSONData` tree; caller frees |
-| `JSONToYAML(Data)`, `JSONTextToYAML(Text)` | A node tree, or YAML text; strings that look like other types stay strings |
+| `JSONToYAML(Data)`, `JSONTextToYAML(Text)` | A node tree, or YAML text; strings that look like other types stay strings. `JSONTextToYAML` reads strict RFC 8259 itself, with no code page conversions |
 
 - Keys become strings; integers keep full `Int64`/`QWord` range; floats use the shortest exact text.
 - `.inf`, `.nan`, collection keys and recursive aliases have no JSON form and raise `EYAMLException`.
@@ -330,7 +330,7 @@ bench/Benchmark 10
 
 | Suite | Result |
 | --- | --- |
-| Project tests, Debug build with `heaptrc` | 136/136, 0 unfreed blocks |
+| Project tests, Debug build with `heaptrc` | 137/137, 0 unfreed blocks |
 | [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17`: reading | 308/308 valid cases match `test.event`, 279/279 match `in.json`, 94/94 invalid cases rejected |
 | yaml-test-suite: JSON | 279/279 `YAMLToJSON` outputs equal `in.json` |
 | yaml-test-suite: writing | 308/308 write back to identical events (from events and from node trees) with stable text; 308/308 keep their meaning with `PreserveStyle` off |
@@ -349,7 +349,7 @@ tests/TestRunner --all --format=plain
 Expected summary:
 
 ```text
-Number of run tests: 136
+Number of run tests: 137
 Number of errors:    0
 Number of failures:  0
 ```

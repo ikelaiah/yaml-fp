@@ -330,10 +330,27 @@ begin
   Result := True;
 end;
 
+{ Float text conversions run with FPU exceptions masked. Where Str and Val
+  work in 80-bit Extended (x87: Linux x86-64, 32-bit x86), a value beyond the
+  Double range raises EOverflow, and x87 reports it at a later instruction.
+  Masked, it becomes infinity, which the callers handle. }
+function MaskFloatExceptions: TFPUExceptionMask;
+begin
+  Result := SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow,
+    exUnderflow, exPrecision]);
+end;
+
+procedure RestoreFloatExceptions(AMask: TFPUExceptionMask);
+begin
+  ClearExceptions(False);  // drop pending flags so restoring the mask raises nothing
+  SetExceptionMask(AMask);
+end;
+
 function YAMLTextToFloat(const AText: string; out AValue: Double): Boolean;
 var
   S: string;
   Code: Integer;
+  Mask: TFPUExceptionMask;
 begin
   AValue := 0;
   if (AText = '.nan') or (AText = '.NaN') or (AText = '.NAN') then
@@ -352,11 +369,18 @@ begin
   if not IsCoreFloatNumber(AText) then
     Exit(False);
   S := AText;
-  Val(S, AValue, Code);
+  Mask := MaskFloatExceptions;
+  try
+    Val(S, AValue, Code);
+  finally
+    RestoreFloatExceptions(Mask);
+  end;
   Result := Code = 0;
 end;
 
-function YAMLFloatToText(AValue: Double): string;
+{ The shortest text for a finite, positive AValue: 1.5, 100.0, 1e-05.
+  Call with FPU exceptions masked. }
+function PositiveFloatText(AValue: Double): string;
 
   { AValue in exponent notation with APrecision significant digits (2 to 17) }
   function Scientific(APrecision: Integer): string;
@@ -377,24 +401,8 @@ function YAMLFloatToText(AValue: Double): string;
 var
   Precision, Exponent, P: Integer;
   Text, Digits: string;
-  Negative: Boolean;
   First: Char;
 begin
-  if IsNan(AValue) then
-    Exit('.nan');
-  if IsInfinite(AValue) then
-    if AValue > 0 then
-      Exit('.inf')
-    else
-      Exit('-.inf');
-  Negative := (PQWord(@AValue)^ shr 63) = 1;  // the sign bit, so -0.0 keeps its sign
-  AValue := Abs(AValue);
-  if AValue = 0 then
-    if Negative then
-      Exit('-0.0')
-    else
-      Exit('0.0');
-
   { The fewest significant digits that read back exactly }
   for Precision := 2 to 17 do
   begin
@@ -445,6 +453,34 @@ begin
     else
       Result := Result + 'e+';
     Result := Result + Format('%.2d', [Abs(Exponent)]);
+  end;
+end;
+
+function YAMLFloatToText(AValue: Double): string;
+var
+  Negative: Boolean;
+  Mask: TFPUExceptionMask;
+begin
+  if IsNan(AValue) then
+    Exit('.nan');
+  if IsInfinite(AValue) then
+    if AValue > 0 then
+      Exit('.inf')
+    else
+      Exit('-.inf');
+  Negative := (PQWord(@AValue)^ shr 63) = 1;  // the sign bit, so -0.0 keeps its sign
+  AValue := Abs(AValue);
+  if AValue = 0 then
+    if Negative then
+      Exit('-0.0')
+    else
+      Exit('0.0');
+
+  Mask := MaskFloatExceptions;
+  try
+    Result := PositiveFloatText(AValue);
+  finally
+    RestoreFloatExceptions(Mask);
   end;
   if Negative then
     Result := '-' + Result;

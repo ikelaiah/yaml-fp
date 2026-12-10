@@ -145,6 +145,8 @@ begin
 end;
 
 procedure TYAMLUsabilityTestCase.Test164_FloatText;
+var
+  Value: Double;
 begin
   AssertEquals('100.0', YAMLFloatToText(100));
   AssertEquals('0.1', YAMLFloatToText(0.1));
@@ -164,6 +166,13 @@ begin
   AssertEquals('.inf', YAMLFloatToText(Infinity));
   AssertEquals('-.inf', YAMLFloatToText(NegInfinity));
   AssertEquals('.nan', YAMLFloatToText(NaN));
+  { Out of range text reads as infinity or zero, on x87 targets too }
+  AssertTrue(YAMLTextToFloat('1e999', Value));
+  AssertEquals('.inf', YAMLFloatToText(Value));
+  AssertTrue(YAMLTextToFloat('-1e999', Value));
+  AssertEquals('-.inf', YAMLFloatToText(Value));
+  AssertTrue(YAMLTextToFloat('1e-999', Value));
+  AssertEquals('0.0', YAMLFloatToText(Value));
 end;
 
 procedure TYAMLUsabilityTestCase.Test165_FloatTextRoundTrips;
