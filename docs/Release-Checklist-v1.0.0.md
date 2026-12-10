@@ -29,4 +29,4 @@
 
 - [x] Create annotated tag `v1.0.0` on the merge commit in `main`. [Tag workflow](https://github.com/ikelaiah/yaml-fp/actions/runs/48657799700)
 - [x] Check the tagged archive for source and package files and compiled output. The included example built and ran from a clean extraction.
-- [ ] Verify that the tag workflow published the release notes.
+- [x] Verify that the tag workflow published the [v1.0.0 release notes](https://github.com/ikelaiah/yaml-fp/releases/tag/v1.0.0).

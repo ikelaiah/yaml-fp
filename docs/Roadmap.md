@@ -106,7 +106,7 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 | M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Done (v0.4.0): 279/279 JSON, 0 leaks |
 | M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Done (v0.5.0): 308/308 event-equal from events and trees, 295/295 reference files |
 | M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place) | Fuzz/limit tests; examples build in CI; benchmark in README | Done (v0.6.0): 279/279 `YAMLToJSON` outputs equal `in.json`; reading 1.7× faster than v0.5.0 |
-| M6 | Docs and v1.0.0 release | Release checklist passes | [PR #3](https://github.com/ikelaiah/yaml-fp/pull/3), [release checklist](Release-Checklist-v1.0.0.md) |
+| M6 | Docs and v1.0.0 release | Release checklist passes | [Released](https://github.com/ikelaiah/yaml-fp/releases/tag/v1.0.0), [release checklist](Release-Checklist-v1.0.0.md) |
 | M7 | Runnable Quick start and guided tour | Example output and error match the docs. Diagrams explain the pipeline and ownership | v1.1.0 development |
 | M8 | Contributor walkthrough, leak reports, and benchmark workloads | Reproduce a focused test. Measure read, lookup, and output workloads | v1.1.0 development |
 | M9 | Write completed documents directly to a stream | Byte parity across conformance. Output memory tracks the largest document | v1.1.0 development |
