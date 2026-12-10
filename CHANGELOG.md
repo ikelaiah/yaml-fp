@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v1.0.0 - 2026-12-11
+
+- First tagged release. The entries below, v0.1.0 to v0.6.0, were development milestones and were never tagged.
+- No API changes since v0.6.0.
+- README: logo, a class diagram of the node tree, and sections on output format, memory management, the API and YAML 1.2 behaviour.
+- Header comments on every public routine and property.
+- Added `docs/Release-Notes-v1.0.0.md` and `docs/Release-Checklist-v1.0.0.md`.
+- The project suite has 137 tests.
+
 ### v0.6.0 - Usability and JSON (unreleased)
 
 - Added builders to the `YAML` facade: `YAMLMapping([Key, Value, ...])` and `YAMLSequence([...])` from Pascal values, plus `YAMLString`, `YAMLInteger`, `YAMLFloat`, `YAMLBoolean`, `YAMLNull` and `YAMLDateTime`. Bad arguments free every node passed.

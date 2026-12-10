@@ -105,8 +105,8 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 | M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Done (v0.3.0): 308/308, 94/94 |
 | M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Done (v0.4.0): 279/279 JSON, 0 leaks |
 | M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Done (v0.5.0): 308/308 event-equal from events and trees, 295/295 reference files |
-| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place) | Fuzz/limit tests; examples build in CI; benchmark in README | Local gate passed (v0.6.0): 279/279 `YAMLToJSON` outputs equal `in.json`; reading 1.7× faster than v0.5.0 |
-| M6 | Docs and v1.0.0 release | Release checklist passes | Planned |
+| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place) | Fuzz/limit tests; examples build in CI; benchmark in README | Done (v0.6.0): 279/279 `YAMLToJSON` outputs equal `in.json`; reading 1.7× faster than v0.5.0 |
+| M6 | Docs and v1.0.0 release | Release checklist passes | Local gate passed (v1.0.0); tag after merge |
 
 Post-1.0 (in order of value):
 

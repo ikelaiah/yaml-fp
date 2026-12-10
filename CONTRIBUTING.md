@@ -21,7 +21,8 @@
   - `lazbuild --build-all --build-mode=Debug tests/TestRunner.lpi`, then `tests/TestRunner --all --format=plain`. Expect 0 errors, 0 failures and `0 unfreed memory blocks`.
   - `lazbuild --build-all --build-mode=Release tests/TestRunner.lpi`, then run it again.
 - Run `bash scripts/check-release-metadata.sh` after changing versions, test counts or release documents. CI runs it too.
-- From milestone M2, parser changes must keep the yaml-test-suite gate green.
+- Keep the yaml-test-suite gate green: see `tests/conformance/README.md`.
+- Releases follow `docs/Release-Checklist-vX.Y.Z.md`.
 
 ## Commit messages
 
