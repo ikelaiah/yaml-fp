@@ -24,6 +24,19 @@
 - Keep the yaml-test-suite gate green: see `tests/conformance/README.md`.
 - Releases follow `docs/Release-Checklist-vX.Y.Z.md`.
 
+### Follow a failing example
+
+Build `examples/BasicParseYAML/BasicParseYAML.lpi` and run the example with `examples/BasicParseYAML/invalid.yaml` as its argument. The error points at the second `host` key. The scanner and parser accept the token and event sequences. The composer checks keys while inserting values into the mapping. [Duplicate-key check](src/YAML.Composer.pas) · [Composer tests](tests/TestCaseComposer.pas)
+
+Build the Debug test runner and run the composer suite from the repository root. Use `tests\TestRunner.exe` on Windows.
+
+```sh
+lazbuild --build-all --build-mode=Debug tests/TestRunner.lpi
+./tests/TestRunner --suite=TYAMLComposerTestCase --format=plain
+```
+
+After changing code, run both project build modes. Use conformance for event and output compatibility, the fuzz runner for malformed inputs and round trips, and the examples for the public API. The CI workflow lists the commands and the required leak reports. [Coverage](docs/Test-Coverage-Overview.md) · [CI workflow](.github/workflows/ci.yml)
+
 ## Commit messages
 
 `<type>(<scope>):<short-description>`, lowercase, imperative, no trailing period. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Example: `feat(scanner):add block scalar tokens`.
