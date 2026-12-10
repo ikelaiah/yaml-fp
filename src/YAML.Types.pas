@@ -260,7 +260,9 @@ type
     property Anchor: string read FAnchor write FAnchor;
     { Where the node starts in the input; Line 0 for nodes built in code }
     property Mark: TYAMLMark read FMark write FMark;
+    { Mark.Line: 1-based line, 0 for nodes built in code }
     property Line: Integer read FMark.Line;
+    { Mark.Column: 1-based column, counted in characters }
     property Column: Integer read FMark.Column;
     { Scalar text; '' for null.
       @raises EYAMLException for sequences and mappings }
@@ -277,10 +279,10 @@ type
     { @raises EYAMLException unless the node is a sequence }
     property AsSequence: TYAMLSequence read GetAsSequence;
     { @raises EYAMLException unless the node is a mapping }
+    property AsMapping: TYAMLMapping read GetAsMapping;
     { The scalar as a timestamp (2001-12-14, 2001-12-14T21:59:43.1Z), in UTC
       @raises EYAMLException if the node is not a timestamp }
     property AsDateTime: TDateTime read GetAsDateTime;
-    property AsMapping: TYAMLMapping read GetAsMapping;
   end;
 
   { A scalar: text plus the kind the schema or tag gave it }
@@ -307,7 +309,11 @@ type
     function IsNull: Boolean; override;
     { The text as parsed, e.g. '0x1F', '~', 'hello' }
     property Value: string read FValue write FValue;
+    { What the text holds: null, boolean, integer, float or string. Set by the
+      schema when parsed; the As* accessors check it }
     property ScalarKind: TYAMLScalarKind read FScalarKind write FScalarKind;
+    { How the scalar was written (plain, quoted, | or >); yssAny lets the
+      emitter choose }
     property Style: TYAMLScalarStyle read FStyle write FStyle;
   end;
 
@@ -352,7 +358,9 @@ type
     procedure Delete(AIndex: Integer);
     { Removes and frees every node }
     procedure Clear;
+    { for Item in Sequence, in order }
     function GetEnumerator: TYAMLSequenceEnumerator;
+    { Number of items }
     property Count: Integer read FCount;
     { @raises EYAMLException if AIndex is out of range }
     property Items[AIndex: Integer]: TYAMLNode read GetItem; default;
@@ -431,9 +439,15 @@ type
     function Remove(const AKey: string): Boolean;
     { Removes and frees every pair }
     procedure Clear;
+    { for Pair in Mapping, in insertion order. Merged keys are not listed }
     function GetEnumerator: TYAMLMappingEnumerator;
+    { Number of pairs written in this mapping }
     property Count: Integer read FCount;
+    { Key node at AIndex
+      @raises EYAMLException if AIndex is out of range }
     property Keys[AIndex: Integer]: TYAMLNode read GetKey;
+    { Value node at AIndex
+      @raises EYAMLException if AIndex is out of range }
     property Values[AIndex: Integer]: TYAMLNode read GetValue;
     { Text of the key at AIndex, or '' when the key is a collection }
     property KeyText[AIndex: Integer]: string read GetKeyText;
@@ -503,15 +517,21 @@ type
     function GetMapping(const APath: array of const): TYAMLMapping;
     { Same as TYAMLNode.TryGetString on the root; False when there is no root }
     function TryGetString(const APath: array of const; out AValue: string): Boolean;
+    { Same as TYAMLNode.TryGetInteger on the root; False when there is no root }
     function TryGetInteger(const APath: array of const; out AValue: Int64): Boolean;
+    { Same as TYAMLNode.TryGetFloat on the root; False when there is no root }
     function TryGetFloat(const APath: array of const; out AValue: Double): Boolean;
+    { Same as TYAMLNode.TryGetBoolean on the root; False when there is no root }
     function TryGetBoolean(const APath: array of const; out AValue: Boolean): Boolean;
+    { Same as TYAMLNode.GetDateTime on the root }
     function GetDateTime(const APath: array of const; ADefault: TDateTime = 0): TDateTime;
+    { Same as TYAMLNode.TryGetDateTime on the root; False when there is no root }
     function TryGetDateTime(const APath: array of const; out AValue: TDateTime): Boolean;
     { The root node; assigning frees the previous root }
     property Root: TYAMLNode read FRoot write SetRoot;
-    { %YAML version; 0.0 when the document had no %YAML directive }
+    { %YAML major version; 0 when the document had no %YAML directive }
     property VersionMajor: Integer read FVersionMajor write FVersionMajor;
+    { %YAML minor version; 0 when the document had no %YAML directive }
     property VersionMinor: Integer read FVersionMinor write FVersionMinor;
     { %TAG directives written in the document }
     property TagDirectives: TYAMLTagDirectives read FTagDirectives write FTagDirectives;
@@ -548,7 +568,9 @@ type
     { Removes a document without freeing it; the caller owns it
       @raises EYAMLException if AIndex is out of range }
     function Extract(AIndex: Integer): TYAMLDocument;
+    { for Doc in Stream, in input order }
     function GetEnumerator: TYAMLStreamEnumerator;
+    { Number of documents }
     property Count: Integer read FCount;
     { @raises EYAMLException if AIndex is out of range }
     property Documents[AIndex: Integer]: TYAMLDocument read GetDocument; default;

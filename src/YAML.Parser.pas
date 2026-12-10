@@ -1,11 +1,10 @@
 (* YAML.Parser.pas
-  Turns tokens into a stream of events (YAML 1.2.2): the streaming API.
+  Turns tokens into a stream of events (YAML 1.2.2).
 
     +STR  +DOC  +MAP/+SEQ  =VAL  =ALI  -MAP/-SEQ  -DOC  -STR
 
-  Each Next call returns one event. Memory use is independent of document
-  size, so this API suits large files; the document tree (milestone M3) is
-  built on top of it.
+  Each Next call returns one event from buffered input. The document tree
+  (YAML.Composer) is built on top of this API.
 
   The state machine follows libyaml's parser, with YAML 1.2.2 rules added:
   bare documents after '...', empty keys in flow collections ([: v], {: v}),

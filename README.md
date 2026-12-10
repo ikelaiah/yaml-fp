@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/yaml-fp-logo.svg" alt="YAML-FP — YAML 1.2 for Free Pascal" width="760">
+</p>
+
 # yaml-fp
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -6,26 +10,28 @@
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
 [![yaml-test-suite](https://img.shields.io/badge/yaml--test--suite-402%2F402-brightgreen.svg)](tests/conformance/README.md)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-0.6.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-1.0.0-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
 
-> **Status: in development.** v0.6.0 reads and writes YAML, builds values from Pascal, and converts to and from JSON. It passes every case of the official yaml-test-suite, and every valid case writes back to identical events. See the [roadmap](docs/Roadmap.md).
-
-- **Correct:** all 402 [yaml-test-suite](https://github.com/yaml/yaml-test-suite) cases, results published below.
+- **Correct:** passes all 402 cases of the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite), reading and writing. [Results](#testing).
 - **Easy:** one unit, typed lookups by path with defaults, one-call builders, merge keys, errors that point at the line.
 - **Faithful:** key order, scalar styles, flow or block layout, anchors and tags survive a round trip.
-- **No dependencies:** only the FPC RTL. No libyaml, no DLLs.
+- **Pure Pascal:** nesting limits and JSON alias expansion limits are enabled by default. Set `MaxInputBytes` to cap input size. The core library uses the FPC RTL.
 
 ## Contents
 
 - [Quick start](#quick-start)
+- [How it works](#how-it-works)
 - [Reading values](#reading-values)
 - [Writing YAML](#writing-yaml)
+- [Output format](#output-format)
+- [Memory management](#memory-management)
+- [Error handling](#error-handling)
 - [JSON](#json)
 - [Event API](#event-api)
-- [How it works](#how-it-works)
-- [Error handling](#error-handling)
+- [API reference](#api-reference)
+- [YAML 1.2 notes](#yaml-12-notes)
 - [Installation](#installation)
 - [Examples](#examples)
 - [Performance](#performance)
@@ -45,8 +51,12 @@ server:
 Read it:
 
 ```pascal
+program UpdateConfig;
+
+{$mode objfpc}{$H+}
+
 uses
-  YAML;
+  SysUtils, YAML;
 
 var
   Doc: TYAMLDocument;
@@ -63,19 +73,18 @@ begin
       WriteLn(Pair.Key);                                     // host, ports
     for Port in Doc.GetSequence(['server', 'ports']) do
       WriteLn(Port.AsInteger);                               // 8080, 8081
+
+    Doc.GetMapping(['server']).Add('tls', YAMLBoolean(True));
+    Doc.GetMapping(['server']).Add('motd', YAMLString('Hello'#10'world'#10));
+    if not SerializeYAMLToFile(Doc, 'config.updated.yaml') then
+      raise Exception.Create('Could not write config.updated.yaml');
   finally
     Doc.Free;  // frees the whole tree
   end;
 end.
 ```
 
-Change it and write it back:
-
-```pascal
-Doc.GetMapping(['server']).Add('tls', YAMLBoolean(True));
-Doc.GetMapping(['server']).Add('motd', YAMLString('Hello'#10'world'#10));
-SerializeYAMLToFile(Doc, 'config.yaml');
-```
+The program writes `config.updated.yaml`:
 
 ```yaml
 server:
@@ -86,6 +95,79 @@ server:
     Hello
     world
 ```
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["YAML text"] --> B["Reader → Scanner → Parser"]
+    B -->|events| C["Composer → Resolver"]
+    C --> D[("TYAMLNode tree")]
+    D --> E["Serializer → Emitter"]
+    E --> F["YAML text"]
+    B -.->|"event API"| G["Your code"]
+    D <-->|"GetString, Add, for..in"| G
+```
+
+| Unit | Role | Since |
+| --- | --- | --- |
+| `YAML` | The only unit most programs need. Re-exports types and helpers | 0.1.0 |
+| `YAML.Types` | Node classes, documents, options, positions, exceptions | 0.1.0 |
+| `YAML.Reader` | Bytes → validated UTF-8: BOM, UTF-16/32 detection, rejects malformed input | 0.2.0 |
+| `YAML.Scanner` | Text → tokens. Low level; the parser builds on it | 0.2.0 |
+| `YAML.Parser` | Tokens → events. Resolves tags, checks aliases | 0.3.0 |
+| `YAML.Composer` | Events → documents; anchors, duplicate keys, depth limit | 0.4.0 |
+| `YAML.Resolver` | Scalar text → null, boolean, integer, float or string (Core, JSON, Failsafe) | 0.4.0 |
+| `YAML.Serializer` | Documents → events; guards each scalar's meaning | 0.5.0 |
+| `YAML.Emitter` | Events → text; style choice, indentation, line folding | 0.5.0 |
+| `YAML.JSON` | Node tree ↔ JSON through fcl-json; separate `uses` | 0.6.0 |
+
+The node tree:
+
+```mermaid
+classDiagram
+    direction LR
+    class TYAMLNode {
+        <<abstract>>
+        Tag
+        Anchor
+        Mark
+        FindPath(Path)
+        GetString(Path, Default)
+        AsString()
+    }
+    class TYAMLScalar {
+        Value
+        ScalarKind
+        Style
+    }
+    class TYAMLSequence {
+        Count
+        Items
+        Add(Node)
+    }
+    class TYAMLMapping {
+        Count
+        Keys, Values
+        Find(Key)
+        Add(Key, Value)
+    }
+    class TYAMLAlias {
+        Name
+        Target
+    }
+    TYAMLStream *-- "0..*" TYAMLDocument : owns
+    TYAMLDocument *-- "0..1" TYAMLNode : Root
+    TYAMLNode <|-- TYAMLScalar
+    TYAMLNode <|-- TYAMLSequence
+    TYAMLNode <|-- TYAMLMapping
+    TYAMLNode <|-- TYAMLAlias
+    TYAMLSequence *-- TYAMLNode : items
+    TYAMLMapping *-- TYAMLNode : keys, values
+    TYAMLAlias ..> TYAMLNode : target, not owned
+```
+
+A guided tour with diagrams and a worked example: [docs/Architecture.md](docs/Architecture.md). Plan: [docs/Roadmap.md](docs/Roadmap.md).
 
 ## Reading values
 
@@ -125,11 +207,6 @@ Options (`DefaultYAMLParseOptions`, then pass to any `Parse*` call):
 | `SerializeYAML(Doc)`, `SerializeYAML(Node)`, `SerializeYAML(Stream)` | Returns the YAML text |
 | `SerializeYAMLToFile(Doc or Stream, FileName)` | Writes UTF-8; returns `False` if the file cannot be written |
 | `SerializeYAMLToStream(Doc, Stream)` | Writes at the stream's current position |
-
-- **Round trips are faithful.** Parsed documents keep key order, quoting, block or flow layout, anchors, tags and `---`/`...` markers. Comments are not kept.
-- **Meaning is kept.** A string that would read back as another type is quoted: `'true'`, `'8080'`, `''`.
-- **New values look hand-written.** `TYAMLScalar.Create('text')` is written plain when that is safe, quoted when needed, and as a `|` block when it holds line breaks (`#10`; a carriage return needs double quotes).
-- **Long lines fold** at spaces before column 80; folding never changes the value.
 
 Options (`DefaultYAMLEmitOptions`, then pass to any `Serialize*` call):
 
@@ -173,7 +250,55 @@ zip: '08544'
 | `YAMLString`, `YAMLInteger`, `YAMLFloat`, `YAMLBoolean`, `YAMLNull`, `YAMLDateTime` | One scalar |
 
 - **The caller owns the result** until it is added to a collection or document. On a bad argument (odd count, duplicate key, pointer) the builder raises `EYAMLException` and frees every node it was given.
-- **Floats** are written as the shortest text that reads back exactly: `0.1`, `100.0`, `1e-05`.
+
+## Output format
+
+| Input | Output |
+| --- | --- |
+| A parsed document | Preserves key order, scalar and collection styles, anchors, tags, document markers, and directives where possible. The emitter formats indentation and line breaks and omits comments |
+| A string that reads as another type | Quoted, so the meaning survives: `'true'`, `'8080'`, `''`, `'- item'` |
+| A new string | Plain when safe; a `\|` block when it holds line breaks; double quotes for other control characters (`"a\rb"`, `"bell\a"`). UTF-8 is written as is |
+| A float | Shortest text that reads back exactly: `0.1`, `100.0`, `1e-05`, `.inf`, `.nan`. Never locale dependent |
+| `YAMLDateTime(T)` | `2026-12-11T09:30:00Z`; `.25Z` when there are milliseconds; the date alone at midnight |
+| A new collection | Block style, sequences indented under their key. `Flow := True` writes `[1, 2]` or `{a: 1}`; empty ones are `[]` and `{}` |
+| A long scalar | Folded at spaces before `LineWidth` (80); the value does not change |
+| A stream | Documents separated by `---` |
+
+## Memory management
+
+- `Parse*` calls and the builders return new objects; you own them.
+- `Add`, `Insert`, `YAMLMapping`, `YAMLSequence` and `TYAMLDocument.Create(Root)` take ownership of the nodes passed in, also when they raise.
+- **Free only the top object**: the stream, the document, or a node you never added. It frees everything beneath it.
+- `Delete`, `Remove`, `Clear` and assigning `Root` free the old nodes. `TYAMLStream.Extract` hands a document back to you.
+- An alias does not own its target. Each anchored node is owned once, where it was written.
+- `YAMLToJSONData` returns fcl-json data that you free.
+
+```pascal
+Doc := ParseYAMLFromFile('config.yaml');
+try
+  // ...
+finally
+  Doc.Free;
+end;
+```
+
+## Error handling
+
+| Exception | Raised when |
+| --- | --- |
+| `EYAMLParserException` | Invalid YAML or malformed input bytes. `Line`, `Column` and `Reason` give the details; the message reads `mapping values are not allowed in this context at line 3, column 11`. `Snippet` shows the line |
+| `EYAMLException` | Base class. Also raised when a typed accessor meets another type |
+| `EYAMLEmitterException` | A tree or event stream cannot be written: invalid UTF-8, an invalid anchor name, an alias written before its anchor, events out of order |
+| `EFOpenError` | `ParseYAMLFromFile` cannot open the file |
+
+`E.Snippet` for the parser error above:
+
+```text
+ 3 |   port: 80: 81
+   |           ^
+```
+
+`SerializeYAMLToFile` returns `False` instead of raising when the file cannot be written. `JSONTextToYAML` raises `EYAMLException` with `invalid JSON: ...` and the position.
 
 ## JSON
 
@@ -207,7 +332,7 @@ WriteLn(YAMLTextToJSON('base: &b {retries: 3}' + LineEnding + 'job: {<<: *b, nam
 
 ## Event API
 
-For large inputs, or to transform YAML without a tree: events stream in and out.
+Use the event API to inspect or transform YAML without building a node tree. `TYAMLParser.Next` produces one event at a time from buffered input. `TYAMLEmitter` holds each document's events until its end and accumulates the generated YAML in `Text`.
 
 ```pascal
 uses
@@ -234,48 +359,67 @@ end.
 
 Each `TYAMLEvent` carries `Kind`, `Value`, `Style`, `Anchor`, resolved `Tag`, `Flow`, and `StartMark`/`EndMark` positions. `TYAMLEmitter.Emit` takes the same events.
 
-## How it works
+## API reference
 
-```mermaid
-flowchart LR
-    A["YAML text"] --> B["Reader → Scanner → Parser"]
-    B -->|events| C["Composer → Resolver"]
-    C --> D[("TYAMLNode tree")]
-    D --> E["Serializer → Emitter"]
-    E --> F["YAML text"]
-    B -.->|"event API (streaming)"| G["Your code"]
-    D <-->|"GetString, Add, for..in"| G
-```
+Functions are listed under [Reading values](#reading-values), [Writing YAML](#writing-yaml), [JSON](#json) and [Event API](#event-api). Every public routine has a header comment in its unit.
 
-| Unit | Role | Since |
-| --- | --- | --- |
-| `YAML` | The only unit most programs need. Re-exports types and helpers | 0.1.0 |
-| `YAML.Types` | Node classes, documents, options, positions, exceptions | 0.1.0 |
-| `YAML.Reader` | Bytes → validated UTF-8: BOM, UTF-16/32 detection, rejects malformed input | 0.2.0 |
-| `YAML.Scanner` | Text → tokens. Low level; the parser builds on it | 0.2.0 |
-| `YAML.Parser` | Tokens → events: the streaming API. Resolves tags, checks aliases | 0.3.0 |
-| `YAML.Composer` | Events → documents; anchors, duplicate keys, depth limit | 0.4.0 |
-| `YAML.Resolver` | Scalar text → null, boolean, integer, float or string (Core, JSON, Failsafe) | 0.4.0 |
-| `YAML.Serializer` | Documents → events; guards each scalar's meaning | 0.5.0 |
-| `YAML.Emitter` | Events → text; style choice, indentation, line folding | 0.5.0 |
-| `YAML.JSON` | Node tree ↔ JSON through fcl-json; separate `uses` | 0.6.0 |
+**`TYAMLNode`** (every node)
 
-A guided tour with diagrams and a worked example: [docs/Architecture.md](docs/Architecture.md). Plan: [docs/Roadmap.md](docs/Roadmap.md).
-
-## Error handling
-
-| Exception | Raised when |
+| Member | Description |
 | --- | --- |
-| `EYAMLParserException` | Invalid YAML or malformed input bytes. `Line`, `Column` and `Reason` give the details; the message reads `mapping values are not allowed in this context at line 3, column 11`. `Snippet` shows the line |
-| `EYAMLException` | Base class. Also raised when a typed accessor meets another type |
-| `EYAMLEmitterException` | A tree or event stream cannot be written: invalid UTF-8, an invalid anchor name, an alias written before its anchor, events out of order |
+| `Kind`, `Tag`, `Anchor`, `Mark`, `Line`, `Column` | What the node is and where it was read |
+| `FindPath(Path)` | The node at a path, or `nil`. Never an alias |
+| `GetString`, `GetInteger`, `GetFloat`, `GetBoolean`, `GetDateTime` `(Path, Default)` | Typed lookup with a default |
+| `TryGetString` … `TryGetDateTime` `(Path, out Value)` | Typed lookup that never raises |
+| `GetMapping(Path)`, `GetSequence(Path)` | The collection, or `nil` |
+| `AsString`, `AsInteger`, `AsFloat`, `AsBoolean`, `AsDateTime` | The value; raises on another type |
+| `AsScalar`, `AsSequence`, `AsMapping` | The node as that class; raises otherwise |
+| `IsNull`, `Resolved`, `ResolvedTag` | Null check; the node behind an alias; the tag that applies |
 
-`E.Snippet` for that error:
+**`TYAMLScalar`:** `Create(Value, ScalarKind, Style)`, `Value` (the text as written), `ScalarKind` (`yskNull`, `yskBoolean`, `yskInteger`, `yskFloat`, `yskString`), `Style` (`yssAny`, `yssPlain`, `yssSingleQuoted`, `yssDoubleQuoted`, `yssLiteral`, `yssFolded`).
 
-```text
- 3 |   port: 80: 81
-   |           ^
-```
+**`TYAMLSequence`:** `Add`, `Insert`, `Delete`, `Clear`, `Count`, `Items[i]` (default), `Flow`, `for Item in Sequence`.
+
+**`TYAMLMapping`**
+
+| Member | Description |
+| --- | --- |
+| `Add(Key, Value)` | String or node key. Takes ownership; raises on a duplicate key |
+| `Find(Key)`, `Contains(Key)`, `IndexOf(Key)` | Lookups. `Find` and `Contains` follow merge keys |
+| `Remove(Key)`, `Delete(i)`, `Clear` | Remove and free |
+| `Count`, `Keys[i]`, `Values[i]`, `KeyText[i]` | Ordered access |
+| `for Pair in Mapping` | `Pair.Key` (text), `Pair.KeyNode`, `Pair.Value`, in order |
+| `Flow`, `MergeKeys` | Flow layout; merge-key lookups |
+| `Append(Key, Value)` | Adds without the duplicate check, for loaders |
+
+**`TYAMLAlias`:** `Name`, `Target`. Accessors act on the target.
+
+**`TYAMLDocument`:** `Create(Root)`, `Root`, the lookups of `TYAMLNode`, `ExplicitStart`, `ExplicitEnd`, `VersionMajor`, `VersionMinor`, `TagDirectives`.
+
+**`TYAMLStream`:** `Add`, `Extract`, `Count`, `Documents[i]` (default), `for Doc in Stream`.
+
+## YAML 1.2 notes
+
+Scalars are typed by the YAML 1.2.2 **Core schema**:
+
+| Text | Type |
+| --- | --- |
+| `null`, `Null`, `NULL`, `~`, empty | null |
+| `true`, `True`, `TRUE`, `false`, `False`, `FALSE` | boolean |
+| `42`, `-7`, `+12`, `017` (decimal 17), `0o17`, `0x1F` | integer |
+| `1.5`, `.5`, `1e3`, `.inf`, `-.Inf`, `.nan` | float |
+| Anything else: `yes`, `no`, `on`, `off`, `0b101`, `1_000`, `12:30`, `2001-12-14` | string |
+
+- **No "Norway problem."** `country: NO` is the string `NO`. YAML 1.1 booleans, `0b` and base-60 numbers are strings.
+- **Explicit tags win.** `!!str 123` is a string, `!!int "42"` an integer. Other tags (`!!binary`, `!!set`, `!local`) are kept and written back; `%TAG` handles expand to full tags.
+- **Timestamps** are strings in the tree; `AsDateTime` reads them on request.
+- **Merge keys** (`<<`, from YAML 1.1) apply in lookups and JSON output; the tree keeps `<<` as written. The `MergeKeys` option turns them off.
+- **Several documents:** `ParseYAML` rejects a second one; use `ParseYAMLAll`.
+- **Versions:** `%YAML 1.1` and `1.2` documents are read with the Core schema and the directive is written back. `%YAML 2.0` raises.
+- **Security:**
+  - Aliases share the anchored node; nothing is copied, so "billion laughs" input stays small. JSON output, which must copy, stops at `MaxAliasExpansion`.
+  - `MaxDepth` defaults to 512. Set `MaxInputBytes` to cap input size, which defaults to unlimited. Duplicate keys raise by default.
+  - Input bytes are validated: malformed UTF-8, UTF-16 or UTF-32 raises with its position.
 
 ## Installation
 

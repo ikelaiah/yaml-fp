@@ -7,7 +7,7 @@ A YAML 1.2.2 parser and emitter for Free Pascal. Pure Pascal, no DLLs, toml-fp-g
 - **Correct:** pass the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite) (event, JSON and error cases), pinned to a release tag. Known gaps listed in `known-failures.txt`, target empty.
 - **Easy:** `uses YAML;`, one call to parse, typed path lookups with defaults, ordered `for..in`.
 - **Faithful:** key order, scalar styles, flow/block style, anchors and tags survive a parse → emit round trip.
-- **Safe:** depth, alias and size limits on by default (no billion-laughs).
+- **Bounded:** depth and JSON alias expansion limits are enabled by default. Callers can set an input-size limit.
 - **No dependencies:** FPC RTL + `rtl-generics` only. No libyaml. Optional JSON bridge uses `fcl-json` (ships with FPC) in a separate unit.
 - **Targets:** FPC 3.2.2+, Lazarus 4.8+, Windows / Linux / macOS, `{$mode objfpc}{$H+}{$J-}`.
 
@@ -33,14 +33,14 @@ text  ◄── Writer ◄── Emitter ◄──events── Serializer ◄─
 | `YAML.Types` | Node classes, enums, exceptions |
 | `YAML.Reader` | UTF-8/16/32 detection (BOM + null-byte heuristic), line/column tracking |
 | `YAML.Scanner` | Tokens: indentation stack, simple-key tracking, flow levels, block scalars |
-| `YAML.Parser` | Token → event stream (public, for streaming large files) |
+| `YAML.Parser` | Tokens → events, one event at a time from buffered input |
 | `YAML.Composer` | Events → node tree; anchors, aliases, tags, multi-document |
 | `YAML.Resolver` | Tag resolution: Core (default), JSON, Failsafe schemas |
 | `YAML.Emitter` | Events → text; style choice, quoting, line folding |
 | `YAML.Serializer` | Node tree → events |
 | `YAML.JSON` | Optional: `YAMLToJSON` / `JSONToYAML` via fcl-json |
 
-The public event API (`TYAMLEventReader`) gives SAX-style parsing and is what the conformance harness tests.
+The conformance harness checks the public event API through `TYAMLParser`.
 
 ## Data model
 
@@ -85,14 +85,14 @@ end;
 
 | Function | Returns |
 | --- | --- |
-| `ParseYAML(Text; Options)` / `ParseYAMLFromFile` / `ParseYAMLFromStream` | `TYAMLDocument` (raises if stream has >1 doc unless `AllowMulti`) |
+| `ParseYAML(Text; Options)` / `ParseYAMLFromFile` / `ParseYAMLFromStream` | A single `TYAMLDocument`. The `ParseYAMLAll` family reads multiple documents |
 | `ParseYAMLAll(...)` | `TYAMLStream` |
 | `SerializeYAML(Node or Doc; Options)` / `SerializeYAMLToFile` / `...ToStream` | `string` / `Boolean` / — |
 | `YAMLString`, `YAMLInteger`, `YAMLFloat`, `YAMLBoolean`, `YAMLNull`, `YAMLSequence`, `YAMLMapping` | new nodes, caller owns |
 | `GetString/Integer/Float/Boolean(Path; Default)`, `GetMapping/GetSequence(Path)`, `FindPath(Path)` | on document and every collection node |
 | `TryGet…(Path, out V): Boolean` | no-raise variants |
 
-Options records (`TYAMLParseOptions`, `TYAMLEmitOptions`): schema, merge keys, `MaxDepth` (default 512), `MaxAliasExpansion` (for walkers/JSON export), `MaxDocumentBytes`, indent (2), flow-vs-block preference, line width (80), `PreserveStyle`, explicit `---`, quote style.
+`TYAMLParseOptions` controls the schema, merge keys, `MaxDepth` (512), and `MaxInputBytes` (0, unlimited). `TYAMLEmitOptions` controls indentation, line width, and style preservation. `TYAMLJSONOptions.MaxAliasExpansion` limits JSON conversion.
 
 Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`Line`, `Column`, `Snippet` with caret: `mapping values are not allowed here at line 3, column 7`) and `EYAMLEmitterException`.
 
@@ -105,8 +105,8 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 | M2 | Parser → events; yaml-test-suite harness comparing `test.event` | 100% of valid event cases, 100% of `error` cases rejected | Done (v0.3.0): 308/308, 94/94 |
 | M3 | Composer + Resolver; node tree, anchors, tags, multi-doc, path lookups | All `in.json` cases match; leak-free on full suite | Done (v0.4.0): 279/279 JSON, 0 leaks |
 | M4 | Serializer + Emitter | `out.yaml`/`emit.yaml` cases; parse → emit → parse event-equal on every valid case | Done (v0.5.0): 308/308 event-equal from events and trees, 295/295 reference files |
-| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place) | Fuzz/limit tests; examples build in CI; benchmark in README | Local gate passed (v0.6.0): 279/279 `YAMLToJSON` outputs equal `in.json`; reading 1.7× faster than v0.5.0 |
-| M6 | Docs and v1.0.0 release | Release checklist passes | Planned |
+| M5 | Usability: builders, merge keys, limits, error snippets, `YAML.JSON`, `AsDateTime`, `TryGet…`; parse speed (fill tokens and events in place) | Fuzz/limit tests; examples build in CI; benchmark in README | Done (v0.6.0): 279/279 `YAMLToJSON` outputs equal `in.json`; reading 1.7× faster than v0.5.0 |
+| M6 | Docs and v1.0.0 release | Release checklist passes | [PR #3](https://github.com/ikelaiah/yaml-fp/pull/3) |
 
 Post-1.0 (in order of value):
 

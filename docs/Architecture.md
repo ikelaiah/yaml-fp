@@ -27,7 +27,7 @@ flowchart LR
 | Emitter | `YAML.Emitter` | Events → text; picks styles, indents, folds long lines |
 | JSON | `YAML.JSON` | Node tree ↔ `TJSONData`; optional, the only unit that needs fcl-json |
 
-Each stage pulls from the one before it, so a document is never held twice:
+The composer pulls events from the parser, which pulls tokens from the scanner. The scanner works on buffered input. On the way out, the emitter buffers one document's events and accumulates the generated YAML in `Text`.
 
 ```mermaid
 sequenceDiagram
