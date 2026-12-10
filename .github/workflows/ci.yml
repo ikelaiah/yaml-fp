@@ -192,20 +192,14 @@ jobs:
           brew install fpc
           fpc -iV
 
-      - name: Build and run debug tests with heaptrc
+      - name: Build and run tests with range and overflow checks
         shell: bash
-        env:
-          HEAPTRC: log=heaptrc-tests.log
+        # heaptrc (-gh) ends the process with exit code 1 and no report on
+        # aarch64-darwin with FPC 3.2.2; leaks are checked on Linux and Windows
         run: |
           mkdir -p tests/lib/macos
-          fpc -MObjFPC -Sh -gh -gl -Cr -Co -Ci -Fusrc -FUtests/lib/macos -FEtests tests/TestRunner.lpr
-          ./tests/TestRunner --all --format=plain 2>&1 | tee debug-tests.log
-          if [ -f heaptrc-tests.log ]; then cat heaptrc-tests.log | tee --append debug-tests.log; fi
-          if grep --quiet "unfreed memory blocks" debug-tests.log; then
-            grep --quiet --extended-regexp "^0 unfreed memory blocks" debug-tests.log
-          else
-            echo "::warning::heaptrc report not emitted on macOS; leak gate skipped"
-          fi
+          fpc -MObjFPC -Sh -gl -Cr -Co -Ci -Fusrc -FUtests/lib/macos -FEtests tests/TestRunner.lpr
+          ./tests/TestRunner --all --format=plain
 
   metadata:
     name: Release metadata
