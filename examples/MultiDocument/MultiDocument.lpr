@@ -2,6 +2,7 @@ program MultiDocument;
 
 { Reads a '---' separated file with ParseYAMLAll, then writes some documents back.
   Each document keeps its markers: the Deployment started with '---' in the file.
+  Pass an output path to write the filtered documents directly to a file.
 
   Output:
     3 documents:
@@ -21,11 +22,12 @@ program MultiDocument;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, YAML;
+  Classes, SysUtils, YAML;
 
 var
   Stream: TYAMLStream;
   Doc: TYAMLDocument;
+  Destination: TFileStream;
   I: Integer;
 begin
   Stream := ParseYAMLAllFromFile(ExtractFilePath(ParamStr(0)) + 'resources.yaml');
@@ -39,8 +41,20 @@ begin
       if Stream[I].GetString(['kind']) = 'Namespace' then
         Stream.Extract(I).Free;
 
-    WriteLn('without the namespace:');
-    Write(SerializeYAML(Stream));
+    if ParamCount = 0 then
+    begin
+      WriteLn('without the namespace:');
+      Write(SerializeYAML(Stream));
+    end
+    else
+    begin
+      Destination := TFileStream.Create(ParamStr(1), fmCreate);
+      try
+        SerializeYAMLAllToStream(Stream, Destination);
+      finally
+        Destination.Free;
+      end;
+    end;
   finally
     Stream.Free;
   end;

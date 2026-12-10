@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v1.1.0 - Unreleased
+
+- Follow a runnable config from the Quick start through tokens, events, the node tree, and emitted YAML.
+- Write completed documents directly to a caller-owned stream with `SerializeYAMLAllToStream` or the stream constructor of `TYAMLEmitter`.
+- Compare stream output with text output across the conformance suite. The project suite has 140 tests.
+- Report conformance and fuzz leaks in dedicated CI logs and benchmark small configs, large single documents, and mapping lookups.
+
 ### v1.0.0 - 2026-12-11
 
 - First tagged release. The entries below, v0.1.0 to v0.6.0, were development milestones and were never tagged.

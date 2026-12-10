@@ -10,7 +10,7 @@
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
 [![yaml-test-suite](https://img.shields.io/badge/yaml--test--suite-402%2F402-brightgreen.svg)](tests/conformance/README.md)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-1.0.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-1.1.0--dev-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
 
@@ -138,6 +138,9 @@ Options (`DefaultYAMLParseOptions`, then pass to any `Parse*` call):
 | `SerializeYAML(Doc)`, `SerializeYAML(Node)`, `SerializeYAML(Stream)` | Returns the YAML text |
 | `SerializeYAMLToFile(Doc or Stream, FileName)` | Writes UTF-8; returns `False` if the file cannot be written |
 | `SerializeYAMLToStream(Doc, Stream)` | Writes at the stream's current position |
+| `SerializeYAMLAllToStream(Docs, Stream)` | Writes each document as UTF-8 at the current position without accumulating the complete output |
+
+Open a file stream and pass it to `SerializeYAMLAllToStream` when exporting multiple documents. You own the destination. Completed documents remain written if a later document fails. An I/O error can leave partial bytes from that document. [MultiDocument example](examples/MultiDocument/MultiDocument.lpr)
 
 Options (`DefaultYAMLEmitOptions`, then pass to any `Serialize*` call):
 
@@ -263,7 +266,7 @@ WriteLn(YAMLTextToJSON('base: &b {retries: 3}' + LineEnding + 'job: {<<: *b, nam
 
 ## Event API
 
-Use the event API to inspect or transform YAML without building a node tree. `TYAMLParser.Next` produces one event at a time from buffered input. `TYAMLEmitter` holds each document's events until its end and accumulates the generated YAML in `Text`.
+Use the event API to inspect or transform YAML without building a node tree. `TYAMLParser.Next` produces one event at a time from buffered input. `TYAMLEmitter` holds each document's events until its end. It accumulates the YAML in `Text` or writes completed documents to a caller-owned stream when constructed with `TYAMLEmitter.Create(Destination, Options)`.
 
 ```pascal
 uses
@@ -385,27 +388,33 @@ lazbuild --build-mode=Release examples/BasicParseYAML/BasicParseYAML.lpi
 
 ## Performance
 
-[bench/Benchmark.lpr](bench/Benchmark.lpr) on 10 MB of generated Kubernetes-style manifests (block and flow collections, quoted strings, literal blocks), FPC 3.2.2 `-O3`, Windows 11, x86-64 laptop. Median of four runs, each the best of 5 passes:
+Build the benchmark from the repository root. Each read, write, or lookup timing is the median of five passes. The output scenarios report peak FPC heap for a single run with either accumulated text or a destination that counts and discards the bytes. [Benchmark source](bench/Benchmark.lpr)
 
-| Task | MB/s |
-| --- | --- |
-| Read events (`TYAMLParser`) | 8.6 |
-| Read a tree (`ParseYAMLAll`) | 5.3 |
-| Write a tree (`SerializeYAML`) | 9.6 |
-| Write JSON (`YAMLToJSON`) | 11.8 |
-
-Pure Pascal, no C library. Figures vary about 15% between runs; run it on your machine:
-
-```bash
+```sh
+mkdir -p bench/lib
 fpc -O3 -Fusrc -FUbench/lib -FEbench bench/Benchmark.lpr
-bench/Benchmark 10
+./bench/Benchmark 3 manifests
+./bench/Benchmark 3 single
+./bench/Benchmark 3 lookup
+./bench/Benchmark 3 small
+./bench/Benchmark 12 output-text
+./bench/Benchmark 12 output-stream
 ```
+
+For a read baseline, one Windows x86-64 run on v1.0.0 with FPC 3.2.2 and `-O3` took 625 ms to read the 3 MB manifest set as trees, 484 ms to read it as one large document, and 375 ms for 10,000 reads of the small config. The 4,096-key case took 1,563 ms for 10,000 lookup hit/miss pairs. Timings varied across runs. A candidate change to duplicate-key checking showed no repeatable improvement.
+
+On the same toolchain, writing 16 KiB scalar documents through an event emitter gave the following results. The FPC heap includes the emitter and its buffers. The caller's input and any storage used by the destination also contribute to memory use in a real program.
+
+| YAML written | Accumulated text peak FPC heap | Direct stream peak FPC heap |
+| --- | ---: | ---: |
+| 2,999,183 bytes | 7,223,360 bytes | 79,040 bytes |
+| 11,996,744 bytes | 28,803,840 bytes | 79,040 bytes |
 
 ## Testing
 
 | Suite | Result |
 | --- | --- |
-| Project tests, Debug build with `heaptrc` | 137/137, 0 unfreed blocks |
+| Project tests, Debug build with `heaptrc` | 140/140, 0 unfreed blocks |
 | [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17`: reading | 308/308 valid cases match `test.event`, 279/279 match `in.json`, 94/94 invalid cases rejected |
 | yaml-test-suite: JSON | 279/279 `YAMLToJSON` outputs equal `in.json` |
 | yaml-test-suite: writing | 308/308 write back to identical events (from events and from node trees) with stable text; 308/308 keep their meaning with `PreserveStyle` off |
@@ -424,7 +433,7 @@ tests/TestRunner --all --format=plain
 Expected summary:
 
 ```text
-Number of run tests: 137
+Number of run tests: 140
 Number of errors:    0
 Number of failures:  0
 ```

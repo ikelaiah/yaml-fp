@@ -40,12 +40,29 @@ type
     procedure Test158_FilesAndStreams;
     procedure Test159_RoundTripKeepsStyles;
     procedure Test160_DeepNesting;
+    procedure Test161_DocumentStreamOutputMatchesText;
+    procedure Test162_EventSinkCommitsAtDocumentEnd;
+    procedure Test163_EventSinkWriteFailure;
   end;
 
 implementation
 
+type
+  TFailingOutput = class(TStringStream)
+  public
+    RejectWrites: Boolean;
+    function Write(const Buffer; Count: Longint): Longint; override;
+  end;
+
 const
   LF = #10;
+
+function TFailingOutput.Write(const Buffer; Count: Longint): Longint;
+begin
+  if RejectWrites then
+    Exit(0);
+  Result := inherited Write(Buffer, Count);
+end;
 
 function Scalar(const AValue: string; AKind: TYAMLScalarKind = yskString;
   AStyle: TYAMLScalarStyle = yssAny): TYAMLScalar;
@@ -745,6 +762,108 @@ begin
     AssertEquals(Source, SerializeYAML(Doc));
   finally
     Doc.Free;
+  end;
+end;
+
+procedure TYAMLEmitterTestCase.Test161_DocumentStreamOutputMatchesText;
+var
+  Docs: TYAMLStream;
+  Output: TStringStream;
+  Options: TYAMLEmitOptions;
+begin
+  Docs := ParseYAMLAll('first: [1, 2]' + LF + '---' + LF + 'empty:' + LF);
+  Output := TStringStream.Create('prefix:');
+  try
+    Output.Position := Output.Size;
+    SerializeYAMLAllToStream(Docs, Output);
+    AssertEquals('prefix:' + SerializeYAML(Docs), Output.DataString);
+    Output.Size := 0;
+    Output.Position := 0;
+    Options := DefaultYAMLEmitOptions;
+    Options.PreserveStyle := False;
+    SerializeYAMLAllToStream(Docs, Output, Options);
+    AssertEquals(SerializeYAML(Docs, Options), Output.DataString);
+  finally
+    Output.Free;
+    Docs.Free;
+  end;
+  Docs := TYAMLStream.Create;
+  Output := TStringStream.Create('');
+  try
+    SerializeYAMLAllToStream(Docs, Output);
+    AssertEquals('', Output.DataString);
+  finally
+    Output.Free;
+    Docs.Free;
+  end;
+end;
+
+procedure TYAMLEmitterTestCase.Test162_EventSinkCommitsAtDocumentEnd;
+var
+  Output: TStringStream;
+  Emitter: TYAMLEmitter;
+begin
+  Output := TStringStream.Create('');
+  try
+    Emitter := TYAMLEmitter.Create(Output, DefaultYAMLEmitOptions);
+    try
+      Emitter.Emit(Event(yevStreamStart));
+      Emitter.Emit(Event(yevDocumentStart));
+      Emitter.Emit(Event(yevScalar, 'first'));
+      AssertEquals('', Output.DataString);
+      Emitter.Emit(Event(yevDocumentEnd));
+      AssertEquals('first' + LF, Output.DataString);
+      AssertEquals('', Emitter.Text);
+      Emitter.Emit(Event(yevDocumentStart));
+      try
+        Emitter.Emit(Event(yevDocumentEnd));
+        Fail('expected an error for a missing root');
+      except
+        on EYAMLEmitterException do ;
+      end;
+    finally
+      Emitter.Free;
+    end;
+    AssertEquals('first' + LF, Output.DataString);
+  finally
+    Output.Free;
+  end;
+end;
+
+procedure TYAMLEmitterTestCase.Test163_EventSinkWriteFailure;
+var
+  Output: TFailingOutput;
+  Emitter: TYAMLEmitter;
+begin
+  Output := TFailingOutput.Create('');
+  try
+    Emitter := TYAMLEmitter.Create(Output, DefaultYAMLEmitOptions);
+    try
+      Emitter.Emit(Event(yevStreamStart));
+      Emitter.Emit(Event(yevDocumentStart));
+      Emitter.Emit(Event(yevScalar, 'first'));
+      Emitter.Emit(Event(yevDocumentEnd));
+      Output.RejectWrites := True;
+      Emitter.Emit(Event(yevDocumentStart));
+      Emitter.Emit(Event(yevScalar, 'second'));
+      try
+        Emitter.Emit(Event(yevDocumentEnd));
+        Fail('expected the sink write error');
+      except
+        on EWriteError do ;
+      end;
+      try
+        Emitter.Emit(Event(yevStreamEnd));
+        Fail('expected a failed emitter to reject further events');
+      except
+        on EYAMLEmitterException do ;
+      end;
+      AssertEquals('first' + LF, Output.DataString);
+    finally
+      Emitter.Free;
+    end;
+  finally
+    Output.Free;
   end;
 end;
 

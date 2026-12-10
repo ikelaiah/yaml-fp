@@ -5,9 +5,10 @@ program Benchmark;
 
   Build and run from the repository root:
     fpc -O3 -Fusrc -FUbench/lib -FEbench bench/Benchmark.lpr
-    bench/Benchmark [size-in-MB]
+    bench/Benchmark [size-in-MB] [manifests|single|lookup|small|output-text|output-stream]
 
-  Each figure is the best of 5 runs, in MB of YAML per second. }
+  Each figure uses the median of five runs. The heap peak is the FPC
+  allocator's high-water mark for the whole process. }
 
 {$mode objfpc}{$H+}
 
@@ -50,19 +51,26 @@ const
     '          root /srv/www;' + #10 +
     '        }' + #10;
 
-function BuildInput(ABytes: Integer): string;
+function BuildInput(ABytes: Integer; ASingleDocument: Boolean): string;
 var
   Parts: TStringList;
   Size, I: Integer;
-  Part: string;
+  Part, Template: string;
 begin
+  Template := Manifest;
+  if ASingleDocument then
+  begin
+    { Place the same manifests in a sequence inside one document. }
+    Template := Copy(Template, 5, Length(Template) - 5);
+    Template := '- ' + StringReplace(Template, #10, #10 + '  ', [rfReplaceAll]) + #10;
+  end;
   Parts := TStringList.Create;
   try
     Size := 0;
     I := 0;
     while Size < ABytes do
     begin
-      Part := Format(Manifest, [I, I mod 7 + 1]);
+      Part := Format(Template, [I, I mod 7 + 1]);
       Parts.Add(Part);
       Inc(Size, Length(Part));
       Inc(I);
@@ -75,17 +83,26 @@ begin
 end;
 
 type
-  TStep = procedure(const AInput: string; var AState: TObject);
+  TStep = procedure;
+
+  TCountingStream = class(TStream)
+  public
+    TotalBytes: Int64;
+    function Write(const Buffer; Count: Longint): Longint; override;
+  end;
 
 var
   Input, Output: string;
   Stream: TYAMLStream;
+  LookupMap: TYAMLMapping;
+  LookupKey: string;
+  Repetitions: Integer;
 
-procedure ReadEvents(const AInput: string; var AState: TObject);
+procedure ReadEvents;
 var
   Parser: TYAMLParser;
 begin
-  Parser := TYAMLParser.Create(AInput);
+  Parser := TYAMLParser.Create(Input);
   try
     while Parser.Next.Kind <> yevStreamEnd do
       ;
@@ -94,17 +111,20 @@ begin
   end;
 end;
 
-procedure ReadTree(const AInput: string; var AState: TObject);
+procedure ReadTree;
+var
+  I: Integer;
 begin
-  ParseYAMLAll(AInput).Free;
+  for I := 1 to Repetitions do
+    ParseYAMLAll(Input).Free;
 end;
 
-procedure WriteTree(const AInput: string; var AState: TObject);
+procedure WriteTree;
 begin
   Output := SerializeYAML(Stream);
 end;
 
-procedure WriteJSON(const AInput: string; var AState: TObject);
+procedure WriteJSON;
 var
   I: Integer;
 begin
@@ -112,40 +132,168 @@ begin
     Output := YAMLToJSON(Stream[I].Root);
 end;
 
-procedure Measure(const AName: string; AStep: TStep);
+procedure Lookup;
 var
-  Run: Integer;
-  Started, Best, Took: QWord;
-  State: TObject;
+  I, Hits: Integer;
 begin
-  Best := High(QWord);
-  State := nil;
-  for Run := 1 to 5 do
+  Hits := 0;
+  for I := 1 to Repetitions do
+  begin
+    if LookupMap.Find(LookupKey) <> nil then
+      Inc(Hits);
+    if LookupMap.Find('missing') <> nil then
+      Inc(Hits);
+  end;
+  if Hits <> Repetitions then
+    raise Exception.Create('unexpected lookup result');
+end;
+
+function MedianTime(AStep: TStep): QWord;
+var
+  Runs: array[0..4] of QWord;
+  I, J: Integer;
+  Started, Elapsed: QWord;
+begin
+  FillChar(Runs, SizeOf(Runs), 0);
+  for I := 0 to High(Runs) do
   begin
     Started := GetTickCount64;
-    AStep(Input, State);
-    Took := GetTickCount64 - Started;
-    if Took < Best then
-      Best := Took;
+    AStep;
+    Elapsed := GetTickCount64 - Started;
+    J := I;
+    while (J > 0) and (Runs[J - 1] > Elapsed) do
+    begin
+      Runs[J] := Runs[J - 1];
+      Dec(J);
+    end;
+    Runs[J] := Elapsed;
   end;
-  if Best = 0 then
-    Best := 1;
-  WriteLn(Format('  %-28s %7.1f MB/s  (%d ms)', [AName, Length(Input) / 1e6 / (Best / 1000), Best]));
+  Result := Runs[2];
+  if Result = 0 then
+    Result := 1;
+end;
+
+procedure Measure(const AName: string; AStep: TStep);
+var
+  Elapsed: QWord;
+begin
+  Elapsed := MedianTime(AStep);
+  WriteLn(Format('  %-28s %7.1f MB/s  (%d ms)',
+    [AName, Length(Input) * Repetitions / 1000.0 / Elapsed, Elapsed]));
+end;
+
+procedure BenchmarkLookups(ASize: Integer);
+var
+  I: Integer;
+begin
+  LookupMap := TYAMLMapping.Create;
+  try
+    for I := 1 to ASize do
+      LookupMap.Append(YAMLString('key-' + IntToStr(I)), YAMLInteger(I));
+    LookupKey := 'key-' + IntToStr(ASize);
+    WriteLn(Format('  %d keys, %d hit/miss pairs: %d ms',
+      [ASize, Repetitions, MedianTime(@Lookup)]));
+  finally
+    LookupMap.Free;
+  end;
+end;
+
+function TCountingStream.Write(const Buffer; Count: Longint): Longint;
+begin
+  Inc(TotalBytes, Count);
+  Result := Count;
+end;
+
+procedure BenchmarkOutput(AMegaBytes: Integer; AUseStream: Boolean);
+const
+  DocumentBytes = 16384;
+var
+  Emitter: TYAMLEmitter;
+  Destination: TCountingStream;
+  I, DocCount: Integer;
+  Value: string;
+
+  procedure Emit(AKind: TYAMLEventKind; const AValue: string = '');
+  var
+    Event: TYAMLEvent;
+  begin
+    Event := Default(TYAMLEvent);
+    Event.Kind := AKind;
+    Event.Value := AValue;
+    Event.Implicit := True;
+    Emitter.Emit(Event);
+  end;
+
+begin
+  DocCount := AMegaBytes * 1000000 div DocumentBytes;
+  Value := StringOfChar('x', DocumentBytes);
+  Destination := TCountingStream.Create;
+  Emitter := nil;
+  try
+    if AUseStream then
+      Emitter := TYAMLEmitter.Create(Destination, DefaultYAMLEmitOptions)
+    else
+      Emitter := TYAMLEmitter.Create;
+    Emit(yevStreamStart);
+    for I := 1 to DocCount do
+    begin
+      Emit(yevDocumentStart);
+      Emit(yevScalar, Value);
+      Emit(yevDocumentEnd);
+    end;
+    Emit(yevStreamEnd);
+    if not AUseStream then
+      Destination.TotalBytes := Length(Emitter.Text);
+    WriteLn('  ', DocCount, ' documents, ', Destination.TotalBytes, ' bytes of YAML');
+  finally
+    Emitter.Free;
+    Destination.Free;
+  end;
 end;
 
 var
   MegaBytes: Integer;
+  Scenario: string;
 begin
   MegaBytes := StrToIntDef(ParamStr(1), 10);
-  Input := BuildInput(MegaBytes * 1000000);
-  WriteLn(Format('yaml-fp %s, %.1f MB of manifests', [YAMLFPVersion, Length(Input) / 1e6]));
-  Measure('read events (TYAMLParser)', @ReadEvents);
-  Measure('read tree (ParseYAMLAll)', @ReadTree);
-  Stream := ParseYAMLAll(Input);
-  try
-    Measure('write tree (SerializeYAML)', @WriteTree);
-    Measure('write JSON (YAMLToJSON)', @WriteJSON);
-  finally
-    Stream.Free;
+  Scenario := ParamStr(2);
+  if Scenario = '' then
+    Scenario := 'manifests';
+  if (MegaBytes < 1) or (MegaBytes > High(Integer) div 1000000) then
+    raise Exception.Create('size in MB is outside the supported range');
+  WriteLn(Format('yaml-fp %s, workload: %s', [YAMLFPVersion, Scenario]));
+  case Scenario of
+    'manifests', 'single':
+      begin
+        Input := BuildInput(MegaBytes * 1000000, Scenario = 'single');
+        Repetitions := 1;
+        Measure('read events (TYAMLParser)', @ReadEvents);
+        Measure('read tree (ParseYAMLAll)', @ReadTree);
+        Stream := ParseYAMLAll(Input);
+        try
+          Measure('write tree (SerializeYAML)', @WriteTree);
+          Measure('write JSON (YAMLToJSON)', @WriteJSON);
+        finally
+          Stream.Free;
+        end;
+      end;
+    'small':
+      begin
+        Input := 'server:'#10'  host: localhost'#10'  ports: [8080, 8081]'#10;
+        Repetitions := 10000;
+        Measure('read small config', @ReadTree);
+      end;
+    'lookup':
+      begin
+        Repetitions := 10000;
+        BenchmarkLookups(32);
+        BenchmarkLookups(256);
+        BenchmarkLookups(4096);
+      end;
+    'output-text', 'output-stream':
+      BenchmarkOutput(MegaBytes, Scenario = 'output-stream');
+  else
+    raise Exception.Create('expected manifests, single, lookup, small, output-text or output-stream');
   end;
+  WriteLn('  Peak FPC heap: ', GetFPCHeapStatus.MaxHeapUsed, ' bytes');
 end.

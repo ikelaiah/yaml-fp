@@ -22,10 +22,11 @@
 ## GitHub gate
 
 - [x] Push `feature/m6-release` and open [PR #3](https://github.com/ikelaiah/yaml-fp/pull/3).
-- [ ] Linux, Windows and metadata jobs pass.
-- [ ] Maintainer reviews and merges.
+- [x] Linux, Windows, metadata, and experimental macOS jobs passed on the [reviewed PR head](https://github.com/ikelaiah/yaml-fp/actions/runs/48655608102).
+- [x] [PR #3 merged](https://github.com/ikelaiah/yaml-fp/pull/3).
 
 ## Publish
 
-- [ ] Create annotated tag `v1.0.0` on the merge commit in `main`. The `release` job checks the tag against the package version and publishes these release notes.
-- [ ] Check the release archive has source and package files and no compiled output.
+- [x] Create annotated tag `v1.0.0` on the merge commit in `main`. [Tag workflow](https://github.com/ikelaiah/yaml-fp/actions/runs/48657799700)
+- [x] Check the tagged archive for source and package files and compiled output. The included example built and ran from a clean extraction.
+- [ ] Verify that the tag workflow published the release notes.

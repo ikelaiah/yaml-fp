@@ -723,6 +723,7 @@ function CheckRoundTrip(const ADir: string; const AInput: RawByteString; out ADe
 var
   Expected, Text, Again: string;
   Stream: TYAMLStream;
+  Output: TStringStream;
 
   function Same(const AWhat, AText: string): Boolean;
   var
@@ -766,6 +767,18 @@ begin
   Stream := ComposeYAMLAll(AInput, DefaultYAMLParseOptions);
   try
     Text := SerializeYAMLStream(Stream, DefaultYAMLEmitOptions);
+    Output := TStringStream.Create('');
+    try
+      SerializeYAMLStreamToStream(Stream, Output, DefaultYAMLEmitOptions);
+      if Output.DataString <> Text then
+      begin
+        ADetail := 'stream output differs from text output: ' +
+          FirstDifference(Text, Output.DataString);
+        Exit(False);
+      end;
+    finally
+      Output.Free;
+    end;
   finally
     Stream.Free;
   end;

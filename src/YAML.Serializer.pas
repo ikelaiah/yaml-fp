@@ -30,10 +30,15 @@ type
     procedure WriteScalar(AScalar: TYAMLScalar; AFlowItem: Boolean);
     procedure WriteAlias(AAlias: TYAMLAlias);
     procedure RememberAnchor(ANode: TYAMLNode);
+    procedure WriteDocuments(AStream: TYAMLStream);
   public
     { Creates a serializer
       @param AOptions Layout and style options }
-    constructor Create(const AOptions: TYAMLEmitOptions);
+    constructor Create(const AOptions: TYAMLEmitOptions); overload;
+    { Creates a serializer which writes each completed document to ADestination.
+      @param AOptions Layout and style options
+      @param ADestination The caller-owned stream. Nil selects text output. }
+    constructor Create(const AOptions: TYAMLEmitOptions; ADestination: TStream); overload;
     destructor Destroy; override;
     { Writes a document
       @param ADocument The document; a nil root is written as an empty document
@@ -68,6 +73,13 @@ function SerializeYAMLNode(ANode: TYAMLNode; const AOptions: TYAMLEmitOptions): 
   @raises EYAMLEmitterException if a tree cannot be written as YAML }
 function SerializeYAMLStream(AStream: TYAMLStream; const AOptions: TYAMLEmitOptions): string;
 
+{ Writes each document to ADestination as UTF-8.
+  @param AStream The documents
+  @param ADestination The caller-owned stream, written from its current position
+  @param AOptions Layout and style options }
+procedure SerializeYAMLStreamToStream(AStream: TYAMLStream; ADestination: TStream;
+  const AOptions: TYAMLEmitOptions);
+
 { Writes YAML text to a stream as UTF-8 bytes
   @param AText The text
   @param AStream The target, written from its current position }
@@ -92,9 +104,17 @@ end;
 
 constructor TYAMLSerializer.Create(const AOptions: TYAMLEmitOptions);
 begin
+  Create(AOptions, nil);
+end;
+
+constructor TYAMLSerializer.Create(const AOptions: TYAMLEmitOptions; ADestination: TStream);
+begin
   inherited Create;
   FOptions := AOptions;
-  FEmitter := TYAMLEmitter.Create(AOptions);
+  if ADestination = nil then
+    FEmitter := TYAMLEmitter.Create(AOptions)
+  else
+    FEmitter := TYAMLEmitter.Create(ADestination, AOptions);
   FAnchors := TStringList.Create;
   FAnchors.Sorted := True;
   FAnchors.CaseSensitive := True;
@@ -168,6 +188,14 @@ begin
   WriteDocumentStart(True, 0, 0, nil);
   WriteNode(ANode, False, False);
   WriteDocumentEnd(True);
+end;
+
+procedure TYAMLSerializer.WriteDocuments(AStream: TYAMLStream);
+var
+  Doc: TYAMLDocument;
+begin
+  for Doc in AStream do
+    WriteDocument(Doc);
 end;
 
 function TYAMLSerializer.Finish: string;
@@ -326,13 +354,27 @@ end;
 function SerializeYAMLStream(AStream: TYAMLStream; const AOptions: TYAMLEmitOptions): string;
 var
   Serializer: TYAMLSerializer;
-  I: Integer;
 begin
   Serializer := TYAMLSerializer.Create(AOptions);
   try
-    for I := 0 to AStream.Count - 1 do
-      Serializer.WriteDocument(AStream[I]);
+    Serializer.WriteDocuments(AStream);
     Result := Serializer.Finish;
+  finally
+    Serializer.Free;
+  end;
+end;
+
+procedure SerializeYAMLStreamToStream(AStream: TYAMLStream; ADestination: TStream;
+  const AOptions: TYAMLEmitOptions);
+var
+  Serializer: TYAMLSerializer;
+begin
+  if (AStream = nil) or (ADestination = nil) then
+    raise EYAMLEmitterException.Create('document collection and output stream must be assigned');
+  Serializer := TYAMLSerializer.Create(AOptions, ADestination);
+  try
+    Serializer.WriteDocuments(AStream);
+    Serializer.Finish;
   finally
     Serializer.Free;
   end;
