@@ -27,7 +27,7 @@ flowchart LR
 | Emitter | `YAML.Emitter` | Events → text; picks styles, indents, folds long lines |
 | JSON | `YAML.JSON` | Node tree ↔ `TJSONData`; optional, the only unit that needs fcl-json |
 
-The composer pulls events from the parser, which pulls tokens from the scanner. The scanner works on buffered input. On the way out, the emitter buffers one document's events and accumulates the generated YAML in `Text`.
+The composer pulls events from the parser, which pulls tokens from the scanner. The scanner works on buffered input. On the way out, the emitter buffers one document's events. It either accumulates YAML in `Text` or writes completed documents to a caller-owned stream.
 
 ```mermaid
 sequenceDiagram
@@ -56,115 +56,85 @@ Entry points by layer:
 
 ## One document, end to end
 
+This is the input from the runnable Quick start. Each stage below links to the unit that owns it and a focused test suite or case. [Quick start](../README.md#quick-start)
+
 ```yaml
-name: app
-ports: [80, 443]
+server:
+  host: localhost
+  ports: [8080, 8081]
 ```
 
-**Tokens** (Scanner). Indentation becomes explicit start and end tokens:
+**Tokens.** The scanner inserts block mapping tokens from indentation. Brackets and the comma supply the flow sequence tokens. [Scanner](../src/YAML.Scanner.pas) · [Scanner tests](../tests/TestCaseScanner.pas)
 
 ```text
-STREAM-START  BLOCK-MAPPING-START
-  KEY SCALAR(name)  VALUE SCALAR(app)
-  KEY SCALAR(ports) VALUE FLOW-SEQUENCE-START SCALAR(80) FLOW-ENTRY SCALAR(443) FLOW-SEQUENCE-END
-BLOCK-END  STREAM-END
+STREAM-START
+BLOCK-MAPPING-START KEY SCALAR(server) VALUE
+  BLOCK-MAPPING-START
+    KEY SCALAR(host)  VALUE SCALAR(localhost)
+    KEY SCALAR(ports) VALUE [ SCALAR(8080) , SCALAR(8081) ]
+  BLOCK-END
+BLOCK-END
+STREAM-END
 ```
 
-**Events** (Parser), in the [yaml-test-suite](https://github.com/yaml/yaml-test-suite) notation that `YAMLEventsToText` prints. `:` marks a plain scalar, `[]` a flow sequence:
+**Events.** The parser turns punctuation and tokens into mapping, scalar, and sequence events. This uses the notation printed by `YAMLEventsToText`. The `[]` marker records the flow style. [Parser](../src/YAML.Parser.pas) · [Parser tests](../tests/TestCaseParser.pas)
 
 ```text
 +STR
  +DOC
   +MAP
-   =VAL :name
-   =VAL :app
-   =VAL :ports
-   +SEQ []
-    =VAL :80
-    =VAL :443
-   -SEQ
+   =VAL :server
+   +MAP
+    =VAL :host
+    =VAL :localhost
+    =VAL :ports
+    +SEQ []
+     =VAL :8080
+     =VAL :8081
+    -SEQ
+   -MAP
   -MAP
  -DOC
 -STR
 ```
 
-**Tree** (Composer + Resolver). `80` is an integer because the Core schema says so; `app` is a string:
+**Nodes.** The composer builds the nested mapping and sequence. The Core resolver marks `8080` and `8081` as integers and `localhost` as a string. [Composer](../src/YAML.Composer.pas) · [Resolver](../src/YAML.Resolver.pas) · [Composer tests](../tests/TestCaseComposer.pas)
 
 ```text
 TYAMLDocument
-└─ TYAMLMapping
-   ├─ "name"  → TYAMLScalar  app  (string)
-   └─ "ports" → TYAMLSequence, Flow
-                ├─ TYAMLScalar  80   (integer)
-                └─ TYAMLScalar  443  (integer)
+└─ mapping
+   └─ "server" → mapping
+      ├─ "host"  → string "localhost"
+      └─ "ports" → flow sequence
+         ├─ integer 8080
+         └─ integer 8081
 ```
 
-**Back to text** (Serializer + Emitter), after adding three values in code:
-
-```pascal
-Doc.Root.AsMapping.Add('debug', TYAMLScalar.Create('true', yskBoolean));
-Doc.Root.AsMapping.Add('motd', TYAMLScalar.Create('Hello'#10'world'#10));
-Doc.Root.AsMapping.Add('version', TYAMLScalar.Create('1.0'));
-WriteLn(SerializeYAML(Doc));
-```
+**Output.** The example appends three values under `server`. The serializer walks the updated tree, and the emitter keeps the flow ports, quotes the numeric-looking string, and writes the message as a literal block. [Example source](../examples/BasicParseYAML/BasicParseYAML.lpr) · [Serializer](../src/YAML.Serializer.pas) · [Emitter tests](../tests/TestCaseEmitter.pas)
 
 ```yaml
-name: app
-ports: [80, 443]
-debug: true
-motd: |
-  Hello
-  world
-version: '1.0'
+server:
+  host: localhost
+  ports: [8080, 8081]
+  url: https://localhost:8080
+  release: '2026'
+  message: |
+    Hello
+    world
 ```
-
-Parsed values keep their style (`[80, 443]` stays flow). New values get the tidiest style: the boolean stays plain, multi-line text becomes a literal block, and the string `1.0` is quoted so it does not read back as a float.
 
 ## The node tree
 
 ```mermaid
-classDiagram
-  class TYAMLNode {
-    <<abstract>>
-    Tag
-    Anchor
-    Line, Column
-    AsString, AsInteger, AsFloat, AsBoolean
-    GetString, GetInteger, GetFloat, GetBoolean
-    FindPath
-  }
-  class TYAMLScalar {
-    Value
-    ScalarKind
-    Style
-  }
-  class TYAMLSequence {
-    Items
-    Flow
-  }
-  class TYAMLMapping {
-    Keys, Values
-    Flow
-  }
-  class TYAMLAlias {
-    Name
-    Target
-  }
-  TYAMLNode <|-- TYAMLScalar
-  TYAMLNode <|-- TYAMLSequence
-  TYAMLNode <|-- TYAMLMapping
-  TYAMLNode <|-- TYAMLAlias
-  TYAMLStream *-- TYAMLDocument : owns
-  TYAMLDocument *-- TYAMLNode : owns Root
-  TYAMLSequence *-- TYAMLNode : owns items
-  TYAMLMapping *-- TYAMLNode : owns keys and values
-  TYAMLAlias ..> TYAMLNode : points at, not owned
+flowchart TD
+    Stream["TYAMLStream"] -->|owns documents| Doc["TYAMLDocument"]
+    Doc -->|owns root| Map["TYAMLMapping"]
+    Map -->|owns keys and values| Anchor["Anchored node"]
+    Map -->|owns keys and values| Alias["TYAMLAlias"]
+    Alias -.->|references target| Anchor
 ```
 
-- **Ownership:** a collection frees its children; `Doc.Free` frees the whole tree. `Add` takes ownership even when it raises.
-- **Aliases** point at the anchored node. Nothing is copied, so `*a` costs one small object and cycles are safe.
-- **Mappings** keep keys in file order. Keys can be any node; `Find('key')` matches scalar keys by text.
-- **Position:** every parsed node keeps `Line` and `Column` for error messages.
+A document frees its root. Mappings free their keys and values, and sequences free their items. A mapping can own both an anchored node and an alias that references it. The alias stores a reference and leaves freeing the target to its owner. Collection `Add` takes ownership of the nodes passed to it, including on error. [Ownership API](../README.md#memory-management) · [Node types](../src/YAML.Types.pas)
 
 ## How the emitter picks a style
 

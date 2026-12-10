@@ -1,7 +1,7 @@
 { YAML.pas
   The one unit most programs need: `uses YAML;`
 
-  Status: v1.0.0, stable. See docs/Roadmap.md.
+  Status: v1.1.0 in development. See docs/Roadmap.md.
   For the streaming event API, add `uses YAML.Parser, YAML.Emitter`.
 
   Follows the YAML 1.2.2 specification. Unit layout:
@@ -26,7 +26,7 @@ uses
 
 const
   { yaml-fp release, kept in step with packages/lazarus/yaml_fp.lpk }
-  YAMLFPVersion = '1.0.0';
+  YAMLFPVersion = '1.1.0';
   { The YAML specification version yaml-fp follows }
   YAMLSpecVersion = '1.2.2';
 
@@ -198,6 +198,16 @@ function SerializeYAMLToFile(AStream: TYAMLStream; const AFileName: string;
   @raises EYAMLEmitterException if the tree cannot be written as YAML }
 procedure SerializeYAMLToStream(ADocument: TYAMLDocument; AStream: TStream); overload;
 procedure SerializeYAMLToStream(ADocument: TYAMLDocument; AStream: TStream;
+  const AOptions: TYAMLEmitOptions); overload;
+
+{ Writes each document as UTF-8 without accumulating the full output.
+  @param ADocuments The documents, which remain owned by the caller
+  @param ADestination The caller-owned stream, written from its current position
+  @raises EYAMLEmitterException if a document cannot be written as YAML
+  @note On failure, completed documents remain written. An I/O failure can
+    leave partial bytes from the current document. }
+procedure SerializeYAMLAllToStream(ADocuments: TYAMLStream; ADestination: TStream); overload;
+procedure SerializeYAMLAllToStream(ADocuments: TYAMLStream; ADestination: TStream;
   const AOptions: TYAMLEmitOptions); overload;
 
 implementation
@@ -425,6 +435,17 @@ procedure SerializeYAMLToStream(ADocument: TYAMLDocument; AStream: TStream;
   const AOptions: TYAMLEmitOptions);
 begin
   WriteYAMLText(SerializeYAML(ADocument, AOptions), AStream);
+end;
+
+procedure SerializeYAMLAllToStream(ADocuments: TYAMLStream; ADestination: TStream);
+begin
+  SerializeYAMLAllToStream(ADocuments, ADestination, DefaultYAMLEmitOptions);
+end;
+
+procedure SerializeYAMLAllToStream(ADocuments: TYAMLStream; ADestination: TStream;
+  const AOptions: TYAMLEmitOptions);
+begin
+  SerializeYAMLStreamToStream(ADocuments, ADestination, AOptions);
 end;
 
 end.

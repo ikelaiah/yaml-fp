@@ -26,7 +26,7 @@ unit YAML.Emitter;
 interface
 
 uses
-  YAML.Types, YAML.Parser;
+  Classes, YAML.Types, YAML.Parser;
 
 type
   { Writes events as YAML text }
@@ -73,7 +73,7 @@ type
         LineStart, Whitespace, AfterName: Boolean;
       end;
 
-      TState = (esStreamStart, esStream, esDocument, esDone);
+      TState = (esStreamStart, esStream, esDocument, esDone, esFailed);
   private
     FOptions: TYAMLEmitOptions;
     FIndent: Integer;
@@ -91,6 +91,7 @@ type
     FHandles: TYAMLTagDirectives;
 
     { Output }
+    FDestination: TStream;
     FOut: TYAMLTextBuffer;
     FColumn: Integer;       // characters on the current line
     FLineStart: Boolean;    // the current line holds only indentation
@@ -102,6 +103,7 @@ type
     procedure Fail(const AEvent: TYAMLEvent; const AExpected: string);
     procedure StartDocument(const AEvent: TYAMLEvent);
     procedure AddDocumentEvent(const AEvent: TYAMLEvent);
+    procedure FlushDocument;
     function Append(const AEvent: TYAMLEvent): Integer;
 
     { Output primitives }
@@ -152,12 +154,19 @@ type
     { Creates an emitter
       @param AOptions Layout and style options }
     constructor Create(const AOptions: TYAMLEmitOptions); overload;
+    { Writes UTF-8 to the caller's stream at each DOCUMENT-END.
+      @param ADestination The open output stream, starting at its current position
+      @param AOptions Layout and style options
+      @raises EYAMLEmitterException if the destination is nil
+      @note The caller owns the stream. If a write fails, it may contain part of
+        the current document. Discard the emitter after the failed write. }
+    constructor Create(ADestination: TStream; const AOptions: TYAMLEmitOptions); overload;
     { Takes the next event. Documents are written when their DOCUMENT-END arrives
       @param AEvent The event
       @raises EYAMLEmitterException if the event cannot come next, or a scalar
         holds invalid UTF-8, or an anchor name is invalid }
     procedure Emit(const AEvent: TYAMLEvent);
-    { The YAML written so far }
+    { The YAML written so far. Returns an empty string when writing to a stream. }
     function Text: string;
     { The options in use }
     property Options: TYAMLEmitOptions read FOptions;
@@ -354,8 +363,18 @@ begin
   FLastEndImplicit := False;
 end;
 
+constructor TYAMLEmitter.Create(ADestination: TStream; const AOptions: TYAMLEmitOptions);
+begin
+  Create(AOptions);
+  if ADestination = nil then
+    raise EYAMLEmitterException.Create('output stream must be assigned');
+  FDestination := ADestination;
+end;
+
 function TYAMLEmitter.Text: string;
 begin
+  if FDestination <> nil then
+    Exit('');
   Result := FOut.Text;
 end;
 
@@ -384,6 +403,8 @@ begin
       AddDocumentEvent(AEvent);
     esDone:
       Fail(AEvent, 'no more events after STREAM-END');
+    esFailed:
+      Fail(AEvent, 'a new emitter after a failed document write');
   end;
 end;
 
@@ -458,13 +479,30 @@ begin
         if not FHasRoot then
           Fail(AEvent, 'the document''s root node');
         Append(AEvent);
+        if FDestination <> nil then
+          FState := esFailed;
         WriteDocument;
+        if FDestination <> nil then
+          FlushDocument;
         FEventCount := 0;
         FState := esStream;
       end;
   else
     Fail(AEvent, 'a node or DOCUMENT-END');
   end;
+end;
+
+procedure TYAMLEmitter.FlushDocument;
+var
+  DocumentText: string;
+  I: Integer;
+begin
+  DocumentText := FOut.Text;
+  if DocumentText <> '' then
+    FDestination.WriteBuffer(DocumentText[1], Length(DocumentText));
+  FOut.Clear;
+  for I := 0 to FEventCount - 1 do
+    FEvents[I] := Default(TYAMLEvent);
 end;
 
 { ---------------------------------------------------------------------------

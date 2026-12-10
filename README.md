@@ -10,7 +10,7 @@
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
 [![yaml-test-suite](https://img.shields.io/badge/yaml--test--suite-402%2F402-brightgreen.svg)](tests/conformance/README.md)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-1.0.0-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-1.1.0--dev-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
 
@@ -40,7 +40,14 @@ A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal,
 
 ## Quick start
 
-`config.yaml`:
+Install Free Pascal 3.2.2 or later and Lazarus 4.8 or later. From a checkout or an unpacked release archive, build the example at the repository root. [Installation options](#installation)
+
+```sh
+lazbuild --build-mode=Release examples/BasicParseYAML/BasicParseYAML.lpi
+./examples/BasicParseYAML/BasicParseYAML
+```
+
+On Windows, run `.\examples\BasicParseYAML\BasicParseYAML.exe`. The example reads the bundled `config.yaml` next to the executable.
 
 ```yaml
 server:
@@ -48,126 +55,50 @@ server:
   ports: [8080, 8081]
 ```
 
-Read it:
+Open the example source to see the complete program. A lookup path can mix map keys and zero-based sequence indexes. The example reads the host and the first port, appends three values to the server mapping, and calls `SerializeYAML(Doc)` before freeing the document. [BasicParseYAML.lpr](examples/BasicParseYAML/BasicParseYAML.lpr)
 
 ```pascal
-program UpdateConfig;
-
-{$mode objfpc}{$H+}
-
-uses
-  SysUtils, YAML;
-
-var
-  Doc: TYAMLDocument;
-  Pair: TYAMLPair;
-  Port: TYAMLNode;
-begin
-  Doc := ParseYAMLFromFile('config.yaml');
-  try
-    WriteLn(Doc.GetString(['server', 'host']));              // localhost
-    WriteLn(Doc.GetInteger(['server', 'ports', 0], 80));     // 8080
-    WriteLn(Doc.GetBoolean(['server', 'tls'], False));       // FALSE (missing, so default)
-
-    for Pair in Doc.GetMapping(['server']) do
-      WriteLn(Pair.Key);                                     // host, ports
-    for Port in Doc.GetSequence(['server', 'ports']) do
-      WriteLn(Port.AsInteger);                               // 8080, 8081
-
-    Doc.GetMapping(['server']).Add('tls', YAMLBoolean(True));
-    Doc.GetMapping(['server']).Add('motd', YAMLString('Hello'#10'world'#10));
-    if not SerializeYAMLToFile(Doc, 'config.updated.yaml') then
-      raise Exception.Create('Could not write config.updated.yaml');
-  finally
-    Doc.Free;  // frees the whole tree
-  end;
-end.
+Host := Doc.GetString(['server', 'host'], 'localhost');
+Port := Doc.GetInteger(['server', 'ports', 0], 8080);
 ```
 
-The program writes `config.updated.yaml`:
+The program prints this YAML.
 
 ```yaml
 server:
   host: localhost
   ports: [8080, 8081]
-  tls: true
-  motd: |
+  url: https://localhost:8080
+  release: '2026'
+  message: |
     Hello
     world
 ```
 
+The ports keep their flow style. The emitter quotes `'2026'` to keep it a string and uses a literal block for the line breaks in `message`. To save a document to a file, use `SerializeYAMLToFile`. [Writing YAML](#writing-yaml)
+
+Try the bundled duplicate-key fixture to see a parse error. Pass `examples/BasicParseYAML/invalid.yaml` as the first argument when you run the example. It exits with code 1 and prints the location and source line to standard error. [invalid.yaml](examples/BasicParseYAML/invalid.yaml)
+
+```text
+found duplicate mapping key "host" at line 3, column 3
+ 3 |   host: example.test
+   |   ^
+```
+
+Follow the same input from tokens to the emitted YAML in the architecture guide. [Guided tour](docs/Architecture.md#one-document-end-to-end)
+
 ## How it works
 
 ```mermaid
-flowchart LR
-    A["YAML text"] --> B["Reader → Scanner → Parser"]
-    B -->|events| C["Composer → Resolver"]
-    C --> D[("TYAMLNode tree")]
-    D --> E["Serializer → Emitter"]
-    E --> F["YAML text"]
-    B -.->|"event API"| G["Your code"]
-    D <-->|"GetString, Add, for..in"| G
+flowchart TD
+    Input["YAML source"] --> Reader["Reader, scanner and parser"]
+    Reader -->|events| Composer["Composer and resolver"]
+    Composer -->|nodes| Tree["Document tree"]
+    Tree --> Writer["Serializer and emitter"]
+    Writer --> Output["YAML output"]
 ```
 
-| Unit | Role | Since |
-| --- | --- | --- |
-| `YAML` | The only unit most programs need. Re-exports types and helpers | 0.1.0 |
-| `YAML.Types` | Node classes, documents, options, positions, exceptions | 0.1.0 |
-| `YAML.Reader` | Bytes → validated UTF-8: BOM, UTF-16/32 detection, rejects malformed input | 0.2.0 |
-| `YAML.Scanner` | Text → tokens. Low level; the parser builds on it | 0.2.0 |
-| `YAML.Parser` | Tokens → events. Resolves tags, checks aliases | 0.3.0 |
-| `YAML.Composer` | Events → documents; anchors, duplicate keys, depth limit | 0.4.0 |
-| `YAML.Resolver` | Scalar text → null, boolean, integer, float or string (Core, JSON, Failsafe) | 0.4.0 |
-| `YAML.Serializer` | Documents → events; guards each scalar's meaning | 0.5.0 |
-| `YAML.Emitter` | Events → text; style choice, indentation, line folding | 0.5.0 |
-| `YAML.JSON` | Node tree ↔ JSON through fcl-json; separate `uses` | 0.6.0 |
-
-The node tree:
-
-```mermaid
-classDiagram
-    direction LR
-    class TYAMLNode {
-        <<abstract>>
-        Tag
-        Anchor
-        Mark
-        FindPath(Path)
-        GetString(Path, Default)
-        AsString()
-    }
-    class TYAMLScalar {
-        Value
-        ScalarKind
-        Style
-    }
-    class TYAMLSequence {
-        Count
-        Items
-        Add(Node)
-    }
-    class TYAMLMapping {
-        Count
-        Keys, Values
-        Find(Key)
-        Add(Key, Value)
-    }
-    class TYAMLAlias {
-        Name
-        Target
-    }
-    TYAMLStream *-- "0..*" TYAMLDocument : owns
-    TYAMLDocument *-- "0..1" TYAMLNode : Root
-    TYAMLNode <|-- TYAMLScalar
-    TYAMLNode <|-- TYAMLSequence
-    TYAMLNode <|-- TYAMLMapping
-    TYAMLNode <|-- TYAMLAlias
-    TYAMLSequence *-- TYAMLNode : items
-    TYAMLMapping *-- TYAMLNode : keys, values
-    TYAMLAlias ..> TYAMLNode : target, not owned
-```
-
-A guided tour with diagrams and a worked example: [docs/Architecture.md](docs/Architecture.md). Plan: [docs/Roadmap.md](docs/Roadmap.md).
+The reader and scanner turn bytes into tokens, and the parser turns tokens into events. The composer builds a document tree from those events. To write YAML, the serializer walks the tree and the emitter chooses the layout. The guided tour shows each stage on the Quick start input. [Architecture and ownership](docs/Architecture.md)
 
 ## Reading values
 
@@ -207,6 +138,9 @@ Options (`DefaultYAMLParseOptions`, then pass to any `Parse*` call):
 | `SerializeYAML(Doc)`, `SerializeYAML(Node)`, `SerializeYAML(Stream)` | Returns the YAML text |
 | `SerializeYAMLToFile(Doc or Stream, FileName)` | Writes UTF-8; returns `False` if the file cannot be written |
 | `SerializeYAMLToStream(Doc, Stream)` | Writes at the stream's current position |
+| `SerializeYAMLAllToStream(Docs, Stream)` | Writes each document as UTF-8 at the current position without accumulating the complete output |
+
+Open a file stream and pass it to `SerializeYAMLAllToStream` when exporting multiple documents. You own the destination. Completed documents remain written if a later document fails. An I/O error can leave partial bytes from that document. [MultiDocument example](examples/MultiDocument/MultiDocument.lpr)
 
 Options (`DefaultYAMLEmitOptions`, then pass to any `Serialize*` call):
 
@@ -332,7 +266,7 @@ WriteLn(YAMLTextToJSON('base: &b {retries: 3}' + LineEnding + 'job: {<<: *b, nam
 
 ## Event API
 
-Use the event API to inspect or transform YAML without building a node tree. `TYAMLParser.Next` produces one event at a time from buffered input. `TYAMLEmitter` holds each document's events until its end and accumulates the generated YAML in `Text`.
+Use the event API to inspect or transform YAML without building a node tree. `TYAMLParser.Next` produces one event at a time from buffered input. `TYAMLEmitter` holds each document's events until its end. It accumulates the YAML in `Text` or writes completed documents to a caller-owned stream when constructed with `TYAMLEmitter.Create(Destination, Options)`.
 
 ```pascal
 uses
@@ -440,7 +374,7 @@ Each folder in [examples/](examples/) has a Lazarus project; CI builds and runs 
 
 | Project | Shows |
 | --- | --- |
-| [BasicParseYAML](examples/BasicParseYAML/BasicParseYAML.lpr) | Typed lookups by path, defaults, iteration |
+| [BasicParseYAML](examples/BasicParseYAML/BasicParseYAML.lpr) | Read, edit, and print a config. Try a duplicate-key diagnostic |
 | [BuildAndSaveYAML](examples/BuildAndSaveYAML/BuildAndSaveYAML.lpr) | Builders, writing a file, reading it back |
 | [MultiDocument](examples/MultiDocument/MultiDocument.lpr) | `---` streams with `ParseYAMLAll` |
 | [AnchorsAndMerge](examples/AnchorsAndMerge/AnchorsAndMerge.lpr) | `&anchor`, `*alias`, `<<` merge keys |
@@ -454,27 +388,33 @@ lazbuild --build-mode=Release examples/BasicParseYAML/BasicParseYAML.lpi
 
 ## Performance
 
-[bench/Benchmark.lpr](bench/Benchmark.lpr) on 10 MB of generated Kubernetes-style manifests (block and flow collections, quoted strings, literal blocks), FPC 3.2.2 `-O3`, Windows 11, x86-64 laptop. Median of four runs, each the best of 5 passes:
+Build the benchmark from the repository root. Each read, write, or lookup timing is the median of five passes. The output scenarios report peak FPC heap for a single run with either accumulated text or a destination that counts and discards the bytes. [Benchmark source](bench/Benchmark.lpr)
 
-| Task | MB/s |
-| --- | --- |
-| Read events (`TYAMLParser`) | 8.6 |
-| Read a tree (`ParseYAMLAll`) | 5.3 |
-| Write a tree (`SerializeYAML`) | 9.6 |
-| Write JSON (`YAMLToJSON`) | 11.8 |
-
-Pure Pascal, no C library. Figures vary about 15% between runs; run it on your machine:
-
-```bash
+```sh
+mkdir -p bench/lib
 fpc -O3 -Fusrc -FUbench/lib -FEbench bench/Benchmark.lpr
-bench/Benchmark 10
+./bench/Benchmark 3 manifests
+./bench/Benchmark 3 single
+./bench/Benchmark 3 lookup
+./bench/Benchmark 3 small
+./bench/Benchmark 12 output-text
+./bench/Benchmark 12 output-stream
 ```
+
+For a read baseline, one Windows x86-64 run on v1.0.0 with FPC 3.2.2 and `-O3` took 625 ms to read the 3 MB manifest set as trees, 484 ms to read it as one large document, and 375 ms for 10,000 reads of the small config. The 4,096-key case took 1,563 ms for 10,000 lookup hit/miss pairs. Timings varied across runs. A candidate change to duplicate-key checking showed no repeatable improvement.
+
+On the same toolchain, writing 16 KiB scalar documents through an event emitter gave the following results. The FPC heap includes the emitter and its buffers. The caller's input and any storage used by the destination also contribute to memory use in a real program.
+
+| YAML written | Accumulated text peak FPC heap | Direct stream peak FPC heap |
+| --- | ---: | ---: |
+| 2,999,183 bytes | 7,223,360 bytes | 79,040 bytes |
+| 11,996,744 bytes | 28,803,840 bytes | 79,040 bytes |
 
 ## Testing
 
 | Suite | Result |
 | --- | --- |
-| Project tests, Debug build with `heaptrc` | 137/137, 0 unfreed blocks |
+| Project tests, Debug build with `heaptrc` | 140/140, 0 unfreed blocks |
 | [yaml-test-suite](tests/conformance/README.md) `data-2022-01-17`: reading | 308/308 valid cases match `test.event`, 279/279 match `in.json`, 94/94 invalid cases rejected |
 | yaml-test-suite: JSON | 279/279 `YAMLToJSON` outputs equal `in.json` |
 | yaml-test-suite: writing | 308/308 write back to identical events (from events and from node trees) with stable text; 308/308 keep their meaning with `PreserveStyle` off |
@@ -493,7 +433,7 @@ tests/TestRunner --all --format=plain
 Expected summary:
 
 ```text
-Number of run tests: 137
+Number of run tests: 140
 Number of errors:    0
 Number of failures:  0
 ```

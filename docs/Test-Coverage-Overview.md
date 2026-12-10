@@ -1,10 +1,10 @@
 # Test Coverage Overview
 
-yaml-fp v1.0.0 covers reading (reader, scanner, parser, composer, resolver), writing (serializer, emitter) and the JSON bridge.
+yaml-fp v1.1.0 covers reading (reader, scanner, parser, composer, resolver), writing (serializer, emitter, document stream output) and the JSON bridge.
 
 ## Project suite
 
-The FPCUnit project contains 137 tests:
+The FPCUnit project contains 140 tests:
 
 - **Scaffold:** version constants, `EYAMLParserException` message, `Reason`, `Line`, `Column`, `Mark`, and the exception hierarchy.
 - **Reader (spec chapter 5):** UTF-8 BOM removal; UTF-16LE/BE and UTF-32LE/BE with and without a BOM; surrogate pairs; unpaired surrogates, invalid and overlong UTF-8, encoded surrogates, truncated sequences and control characters rejected with line and column; encoding detection.
@@ -33,12 +33,13 @@ The Debug build uses `heaptrc`. Windows requires a report with zero unfreed bloc
 - 308/308 valid cases produce exactly the events in `test.event` and compose into documents.
 - 279/279 `in.json` files equal the composed documents.
 - 308/308 valid cases, written back from their events and from their node trees, re-read to exactly the same events; writing again gives the same text.
+- Writing those node trees to a stream produces the same bytes as writing them to text.
 - 308/308 keep their meaning when written with `PreserveStyle` off.
 - 295/295 `out.yaml` and `emit.yaml` reference files mean the same as `in.yaml`.
 - 279/279 `YAMLToJSON` outputs equal `in.json`.
 - 94/94 cases with an `error` file raise `EYAMLParserException`.
 - `known-failures.txt` is empty. A listed case that passes fails the run.
-- The run uses `heaptrc`. CI checks for zero unfreed blocks when a report is available.
+- Linux and Windows CI require a dedicated `heaptrc` report with zero unfreed blocks.
 
 CI fetches the pinned suite (commit verified) and runs it on Linux and Windows. Details: [tests/conformance/README.md](../tests/conformance/README.md).
 
@@ -49,7 +50,7 @@ CI fetches the pinned suite (commit verified) and runs it on Linux and Windows. 
 - every prefix of a 20-document corpus plus 60,000 random mutations;
 - with the suite path given (as in CI), every prefix of every suite `in.yaml` plus 200 mutations each.
 
-That is 159,800 inputs in CI, built with range and overflow checks and `heaptrc`. Every input must parse or raise `EYAMLParserException`. An unexpected exception or runaway token or event stream fails the run. CI checks for zero unfreed blocks when a report is available. Every input that parses must write back, from its events and from its node tree, to text that re-reads to the same events, and its normalized output must read. JSON written for a document must come back through `JSONTextToYAML` as YAML that parses.
+That is 159,800 inputs in Linux and Windows CI, built with range and overflow checks and `heaptrc`. Every input must parse or raise `EYAMLParserException`. The run fails on an unexpected exception, a runaway token or event stream, or a missing or nonzero leak report. Every input that parses must write back, from its events and from its node tree, to text that re-reads to the same events, and its normalized output must read. JSON written for a document must come back through `JSONTextToYAML` as YAML that parses.
 
 ## Examples and benchmark
 
