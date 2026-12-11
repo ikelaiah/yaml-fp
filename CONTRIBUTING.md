@@ -49,6 +49,8 @@ docsprout build
 
 Open `build/docs-site/index.html` for the static pages or run `docsprout serve` for local search. Edit the source Markdown under `docs/` and the page order in `docs/layout.json`.
 
+GitHub Pages builds the published site from release tags. Update `docs/versions.json` when preparing a release. After creating the release tag, run `docsprout check-release` and `docsprout build-all` before pushing it.
+
 ## Commit messages
 
 `<type>(<scope>):<short-description>`, lowercase, imperative, no trailing period. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Example: `feat(scanner):add block scalar tokens`.
