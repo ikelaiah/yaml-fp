@@ -41,7 +41,7 @@ The Debug build uses `heaptrc`. Windows requires a report with zero unfreed bloc
 - `known-failures.txt` is empty. A listed case that passes fails the run.
 - Linux and Windows CI require a dedicated `heaptrc` report with zero unfreed blocks.
 
-CI fetches the pinned suite (commit verified) and runs it on Linux and Windows. Details: [tests/conformance/README.md](../tests/conformance/README.md).
+CI fetches and verifies the pinned suite commit, then runs it on Linux and Windows. [Conformance guide](https://github.com/ikelaiah/yaml-fp/blob/main/tests/conformance/README.md)
 
 ## Fuzzing
 

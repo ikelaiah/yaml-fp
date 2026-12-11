@@ -1,0 +1,20 @@
+name: Publish documentation
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - '!v*-*'
+  workflow_dispatch:
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  documentation:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ikelaiah/docsprout/.github/workflows/publish-docs.yml@v1.5.0

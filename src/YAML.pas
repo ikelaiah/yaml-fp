@@ -1,7 +1,7 @@
 { YAML.pas
   The one unit most programs need: `uses YAML;`
 
-  Status: v1.1.0 in development. See docs/Roadmap.md.
+  Status: v1.1.0. See docs/Roadmap.md.
   For the streaming event API, add `uses YAML.Parser, YAML.Emitter`.
 
   Follows the YAML 1.2.2 specification. Unit layout:

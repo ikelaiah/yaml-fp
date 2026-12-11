@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/yaml-fp-logo.svg" alt="YAML-FP — YAML 1.2 for Free Pascal" width="760">
+  <img src="docs/assets/yaml-fp-logo.svg" alt="yaml-fp — YAML 1.2.2 for Free Pascal" width="820">
 </p>
 
 # yaml-fp
@@ -10,9 +10,11 @@
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
 [![yaml-test-suite](https://img.shields.io/badge/yaml--test--suite-402%2F402-brightgreen.svg)](tests/conformance/README.md)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-1.1.0--dev-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-1.1.0-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
+
+[Online documentation](https://ikelaiah.github.io/yaml-fp/) · [Compare Pascal YAML libraries](docs/Library-Comparison.md)
 
 - **Correct:** passes all 402 cases of the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite), reading and writing. [Results](#testing).
 - **Easy:** one unit, typed lookups by path with defaults, one-call builders, merge keys, errors that point at the line.

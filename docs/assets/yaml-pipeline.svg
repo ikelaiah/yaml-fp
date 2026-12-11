@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 330" width="540" height="330" role="img" aria-labelledby="title desc">
+  <title id="title">How yaml-fp reads and writes a document</title>
+  <desc id="desc">The reader, scanner, and parser turn YAML bytes into events. The composer and resolver build a document tree. The serializer and emitter turn that tree back into YAML text.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M1 1l5 3-5 3" fill="none" stroke="#386761" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="538" height="328" rx="16" fill="#f2faf8" stroke="#bdd9d2"/>
+  <g fill="#fff" stroke="#87ada4" stroke-width="1.4">
+    <rect x="110" y="22" width="320" height="42" rx="8"/>
+    <rect x="110" y="83" width="320" height="42" rx="8"/>
+    <rect x="110" y="144" width="320" height="42" rx="8" fill="#d7efe8"/>
+    <rect x="110" y="205" width="320" height="42" rx="8"/>
+    <rect x="110" y="266" width="320" height="42" rx="8"/>
+  </g>
+  <g fill="none" stroke="#386761" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M270 65v15"/><path d="M270 126v15"/><path d="M270 187v15"/><path d="M270 248v15"/>
+  </g>
+  <g text-anchor="middle" font-family="system-ui, sans-serif" font-size="19" fill="#143d35">
+    <text x="270" y="49">YAML source</text>
+    <text x="270" y="110">Reader · Scanner · Parser</text>
+    <text x="270" y="171" font-weight="700">Composer · Document tree</text>
+    <text x="270" y="232">Serializer · Emitter</text>
+    <text x="270" y="293">YAML output</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#386761">
+    <text x="284" y="138">events</text>
+    <text x="284" y="199">nodes</text>
+  </g>
+</svg>

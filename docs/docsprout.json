@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "yaml-fp",
+    "description": "Read, edit, and write YAML 1.2.2 in Free Pascal.",
+    "repository_url": "https://github.com/ikelaiah/yaml-fp",
+    "site_url": "https://ikelaiah.github.io/yaml-fp/"
+  },
+  "theme": {
+    "preset": "teal",
+    "style": "classic"
+  },
+  "banner": {
+    "path": "docs/assets/yaml-fp-logo.svg",
+    "alt": "yaml-fp, YAML 1.2.2 for Free Pascal"
+  },
+  "homepage": {
+    "sections": {"capabilities": false, "release_context": true}
+  }
+}
