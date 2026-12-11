@@ -10,7 +10,7 @@
 [![YAML](https://img.shields.io/badge/YAML-1.2.2-green.svg)](https://yaml.org/spec/1.2.2/)
 [![yaml-test-suite](https://img.shields.io/badge/yaml--test--suite-402%2F402-brightgreen.svg)](tests/conformance/README.md)
 [![CI](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/yaml-fp/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-1.1.2-blueviolet.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-1.1.3-blueviolet.svg)](CHANGELOG.md)
 
 A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal, written in plain Pascal.
 
@@ -42,52 +42,29 @@ A [YAML 1.2.2](https://yaml.org/spec/1.2.2/) parser and emitter for Free Pascal,
 
 ## Quick start
 
-Install Free Pascal 3.2.2 or later and Lazarus 4.8 or later. From a checkout or an unpacked release archive, build the example at the repository root. [Installation options](#installation)
-
-```sh
-lazbuild --build-mode=Release examples/BasicParseYAML/BasicParseYAML.lpi
-./examples/BasicParseYAML/BasicParseYAML
-```
-
-On Windows, run `.\examples\BasicParseYAML\BasicParseYAML.exe`. The example reads the bundled `config.yaml` next to the executable.
-
-```yaml
-server:
-  host: localhost
-  ports: [8080, 8081]
-```
-
-Open the example source to see the complete program. A lookup path can mix map keys and zero-based sequence indexes. The example reads the host and the first port, appends three values to the server mapping, and calls `SerializeYAML(Doc)` before freeing the document. [BasicParseYAML.lpr](examples/BasicParseYAML/BasicParseYAML.lpr)
+With Free Pascal 3.2.2 or later, save this as `FirstConfig.pas` beside the `src` folder in your yaml-fp checkout or release archive.
 
 ```pascal
-Host := Doc.GetString(['server', 'host'], 'localhost');
-Port := Doc.GetInteger(['server', 'ports', 0], 8080);
+program FirstConfig;
+{$mode objfpc}{$H+}
+uses YAML;
+
+var Doc: TYAMLDocument;
+begin
+  Doc := ParseYAML('server: {port: 8080}');
+  try
+    WriteLn(Doc.GetInteger(['server', 'port'], 80));
+  finally
+    Doc.Free;
+  end;
+end.
 ```
 
-The program prints this YAML.
+Compile with `fpc -Fu./src FirstConfig.pas`. Run `./FirstConfig` on Linux or macOS, or `.\FirstConfig.exe` on Windows. It prints `8080`.
 
-```yaml
-server:
-  host: localhost
-  ports: [8080, 8081]
-  url: https://localhost:8080
-  release: '2026'
-  message: |
-    Hello
-    world
-```
+Try changing `8080` to `9000` and recompiling. Then try `server: {}` to see the default, `80`.
 
-The ports keep their flow style. The emitter quotes `'2026'` to keep it a string and uses a literal block for the line breaks in `message`. To save a document to a file, use `SerializeYAMLToFile`. [Writing YAML](#writing-yaml)
-
-Try the bundled duplicate-key fixture to see a parse error. Pass `examples/BasicParseYAML/invalid.yaml` as the first argument when you run the example. It exits with code 1 and prints the location and source line to standard error. [invalid.yaml](examples/BasicParseYAML/invalid.yaml)
-
-```text
-found duplicate mapping key "host" at line 3, column 3
- 3 |   host: example.test
-   |   ^
-```
-
-Follow the same input from tokens to the emitted YAML in the architecture guide. [Guided tour](docs/Architecture.md#one-document-end-to-end)
+To work with a file in Lazarus, try the bundled configuration example. [Build and run it](docs/Read-Write.md#run-the-lazarus-example) · [Installation options](#installation)
 
 ## How it works
 
@@ -100,7 +77,7 @@ flowchart TD
     Writer --> Output["YAML output"]
 ```
 
-The reader and scanner turn bytes into tokens, and the parser turns tokens into events. The composer builds a document tree from those events. To write YAML, the serializer walks the tree and the emitter chooses the layout. The guided tour shows each stage on the Quick start input. [Architecture and ownership](docs/Architecture.md)
+The reader and scanner turn bytes into tokens, and the parser turns tokens into events. The composer builds a document tree from those events. To write YAML, the serializer walks the tree and the emitter chooses the layout. The guided tour shows each stage on the bundled configuration file. [Architecture and ownership](docs/Architecture.md)
 
 ## Reading values
 
@@ -297,7 +274,7 @@ Each `TYAMLEvent` carries `Kind`, `Value`, `Style`, `Anchor`, resolved `Tag`, `F
 
 ## API reference
 
-Functions are listed under [Reading values](#reading-values), [Writing YAML](#writing-yaml), [JSON](#json) and [Event API](#event-api). Every public routine has a header comment in its unit.
+For a reference that matches your release, open the [versioned API reference](docs/API-Reference.md). Functions are listed under [Reading values](#reading-values), [Writing YAML](#writing-yaml), [JSON](#json) and [Event API](#event-api). Every public routine has a header comment in its unit.
 
 **`TYAMLNode`** (every node)
 

@@ -109,6 +109,8 @@ Errors: `EYAMLException` (base, wrong-type access) → `EYAMLParserException` (`
 | M8 | Contributor walkthrough, leak reports, and benchmark workloads | Reproduce a focused test. Measure read, lookup, and output workloads | v1.1.0 |
 | M9 | Write completed documents directly to a stream | Byte parity across conformance. Output memory tracks the largest document | v1.1.0 |
 
+Planned for **v1.2.0**: a typed API for updating an existing value by path. The design will define how updates handle missing paths, aliases, and merge keys.
+
 Further work includes RTTI object mapping, comment-preserving round trips, and an opt-in YAML 1.1 resolver. Keep reading and lookup optimizations tied to measured use cases.
 
 ## Testing

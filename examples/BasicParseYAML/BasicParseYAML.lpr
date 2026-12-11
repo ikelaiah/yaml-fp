@@ -6,7 +6,7 @@ program BasicParseYAML;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, YAML;
+  Classes, SysUtils, YAML;
 
 var
   FileName: string;
@@ -22,12 +22,19 @@ begin
   try
     Doc := ParseYAMLFromFile(FileName);
     try
-      Host := Doc.GetString(['server', 'host'], 'localhost');
-      Port := Doc.GetInteger(['server', 'ports', 0], 8080);
       Server := Doc.GetMapping(['server']);
-      Server.Add('url', YAMLString(Format('https://%s:%d', [Host, Port])));
-      Server.Add('release', YAMLString('2026'));
-      Server.Add('message', YAMLString('Hello'#10'world'#10));
+      if Server = nil then
+        raise EYAMLException.Create('Expected a mapping at "server".');
+      if not Server.Contains('url') then
+      begin
+        Host := Doc.GetString(['server', 'host'], 'localhost');
+        Port := Doc.GetInteger(['server', 'ports', 0], 8080);
+        Server.Add('url', YAMLString(Format('https://%s:%d', [Host, Port])));
+      end;
+      if not Server.Contains('release') then
+        Server.Add('release', YAMLString('2026'));
+      if not Server.Contains('message') then
+        Server.Add('message', YAMLString('Hello'#10'world'#10));
       Write(SerializeYAML(Doc));
     finally
       Doc.Free;
@@ -41,6 +48,11 @@ begin
       ExitCode := 1;
     end;
     on E: EYAMLException do
+    begin
+      WriteLn(StdErr, E.Message);
+      ExitCode := 1;
+    end;
+    on E: EFOpenError do
     begin
       WriteLn(StdErr, E.Message);
       ExitCode := 1;
