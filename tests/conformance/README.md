@@ -3,7 +3,7 @@
 Runs the [yaml-test-suite](https://github.com/yaml/yaml-test-suite) against yaml-fp, reading and writing.
 
 - Suite: tag `data-2022-01-17`, commit `6e6c296ae9c9d2d5c4134b4b64d01b29ac19ff6f`
-- v1.1.2 baseline: 308/308 valid cases pass, 279/279 `in.json` files match (composed and through `YAMLToJSON`), 308/308 round trips, 295/295 reference outputs, 94/94 invalid cases rejected, no known failures, 0 unfreed blocks
+- v1.1.3 baseline: 308/308 valid cases pass, 279/279 `in.json` files match (composed and through `YAMLToJSON`), 308/308 round trips, 295/295 reference outputs, 94/94 invalid cases rejected, no known failures, 0 unfreed blocks
 
 ## Run
 

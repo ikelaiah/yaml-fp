@@ -32,7 +32,7 @@ Entry points by layer:
 
 ## One document, end to end
 
-This is the input from the runnable Quick start. Each stage below links to the unit that owns it and a focused test suite or case. [Quick start](index.md#quick-start)
+This is the input from the bundled Lazarus configuration example. Each stage below links to the unit that owns it and a focused test suite or case. [Run the example](Read-Write.md#run-the-lazarus-example)
 
 ```yaml
 server:
@@ -103,7 +103,7 @@ server:
 
 ![A stream owns its documents and each document owns its root. An alias points to an anchored node, whose owner frees it.](assets/yaml-ownership.svg)
 
-A document frees its root. Mappings free their keys and values, and sequences free their items. A mapping can own both an anchored node and an alias that references it. The alias stores a reference and leaves freeing the target to its owner. Collection `Add` takes ownership of the nodes passed to it, including on error. [Ownership API](https://github.com/ikelaiah/yaml-fp#memory-management) · [Node types](https://github.com/ikelaiah/yaml-fp/blob/main/src/YAML.Types.pas)
+A document frees its root. Mappings free their keys and values, and sequences free their items. A mapping can own both an anchored node and an alias that references it. The alias stores a reference and leaves freeing the target to its owner. Collection `Add` takes ownership of the nodes passed to it, including on error. [Ownership API](API-Reference.md#ownership) · [Node types](https://github.com/ikelaiah/yaml-fp/blob/main/src/YAML.Types.pas)
 
 ## How the emitter picks a style
 
