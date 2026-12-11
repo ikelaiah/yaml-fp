@@ -37,6 +37,18 @@ lazbuild --build-all --build-mode=Debug tests/TestRunner.lpi
 
 After changing code, run both project build modes. Use conformance for event and output compatibility, the fuzz runner for malformed inputs and round trips, and the examples for the public API. The CI workflow lists the commands and the required leak reports. [Coverage](docs/Test-Coverage-Overview.md) · [CI workflow](.github/workflows/ci.yml)
 
+## Build the documentation
+
+Install [DocSprout 1.5.0](https://github.com/ikelaiah/docsprout/releases/tag/v1.5.0), formerly DocKit, with Python 3.10 or later. Run these commands from the repository root.
+
+```sh
+python -m pip install "https://github.com/ikelaiah/docsprout/archive/refs/tags/v1.5.0.zip"
+docsprout audit --strict
+docsprout build
+```
+
+Open `build/docs-site/index.html` for the static pages or run `docsprout serve` for local search. Edit the source Markdown under `docs/` and the page order in `docs/layout.json`.
+
 ## Commit messages
 
 `<type>(<scope>):<short-description>`, lowercase, imperative, no trailing period. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Example: `feat(scanner):add block scalar tokens`.

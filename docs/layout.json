@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "home": {"path": "index.md"},
+  "unlisted": "error",
+  "navigation": [
+    {
+      "title": "Using yaml-fp",
+      "pages": [
+        {"title": "Get started", "path": "index.md"},
+        {"title": "Follow a document through the code", "path": "Architecture.md"},
+        {"title": "Read and write YAML", "path": "Read-Write.md"},
+        {"title": "Compare Pascal libraries", "path": "Library-Comparison.md"}
+      ]
+    },
+    {
+      "title": "Project",
+      "pages": [
+        {"title": "Test coverage", "path": "Test-Coverage-Overview.md"},
+        {"title": "Roadmap", "path": "Roadmap.md"},
+        {"title": "v1.1.0 release notes", "path": "Release-Notes-v1.1.0.md"},
+        {"title": "v1.0.0 release notes", "path": "Release-Notes-v1.0.0.md"},
+        {"title": "v1.0.0 release checklist", "path": "Release-Checklist-v1.0.0.md"}
+      ]
+    }
+  ]
+}
