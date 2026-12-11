@@ -18,4 +18,4 @@ On Windows, run `.\examples\BasicParseYAML\BasicParseYAML.exe`. The example read
 - Learn how bytes become tokens, events, nodes, and readable YAML. [Architecture guide](Architecture.md)
 - Look up parsing, writing, error handling, and the optional JSON bridge. [Read and write YAML](Read-Write.md)
 - Read the pinned conformance counts and the coverage behind them. [Test coverage](Test-Coverage-Overview.md)
-- See what shipped in v1.1.1 and what is planned. [Release notes](Release-Notes-v1.1.1.md) · [Roadmap](Roadmap.md)
+- See what shipped in v1.1.2 and what is planned. [Release notes](Release-Notes-v1.1.2.md) · [Roadmap](Roadmap.md)
