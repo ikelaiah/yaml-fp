@@ -1,7 +1,7 @@
 { YAML.pas
   The one unit most programs need: `uses YAML;`
 
-  Status: v1.1.0. See docs/Roadmap.md.
+  Status: v1.1.1. See docs/Roadmap.md.
   For the streaming event API, add `uses YAML.Parser, YAML.Emitter`.
 
   Follows the YAML 1.2.2 specification. Unit layout:
@@ -26,7 +26,7 @@ uses
 
 const
   { yaml-fp release, kept in step with packages/lazarus/yaml_fp.lpk }
-  YAMLFPVersion = '1.1.0';
+  YAMLFPVersion = '1.1.1';
   { The YAML specification version yaml-fp follows }
   YAMLSpecVersion = '1.2.2';
 
