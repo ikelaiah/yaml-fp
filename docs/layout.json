@@ -17,6 +17,7 @@
       "pages": [
         {"title": "Test coverage", "path": "Test-Coverage-Overview.md"},
         {"title": "Roadmap", "path": "Roadmap.md"},
+        {"title": "v1.1.2 release notes", "path": "Release-Notes-v1.1.2.md"},
         {"title": "v1.1.1 release notes", "path": "Release-Notes-v1.1.1.md"},
         {"title": "v1.1.0 release notes", "path": "Release-Notes-v1.1.0.md"},
         {"title": "v1.0.0 release notes", "path": "Release-Notes-v1.0.0.md"},
