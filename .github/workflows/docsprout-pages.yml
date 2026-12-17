@@ -17,4 +17,4 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    uses: ikelaiah/docsprout/.github/workflows/publish-docs.yml@v1.5.0
+    uses: ikelaiah/docsprout/.github/workflows/publish-docs.yml@v1.6.0
