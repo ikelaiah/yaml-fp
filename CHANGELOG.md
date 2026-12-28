@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+### v1.1.5 - 2026-12-28
+
+- Readers can switch between Classic, Paper, E-ink and Glassmorphic in the documentation header. Classic remains the default.
+
 ### v1.1.4 - 2026-12-28
 
 - Use DocSprout 1.21.3 for both the published documentation and local builds. The Pascal API and YAML processing behavior are unchanged.

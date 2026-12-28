@@ -1,6 +1,6 @@
 # Test Coverage Overview
 
-yaml-fp v1.1.4 covers reading (reader, scanner, parser, composer, resolver), writing (serializer, emitter, document stream output) and the JSON bridge.
+yaml-fp v1.1.5 covers reading (reader, scanner, parser, composer, resolver), writing (serializer, emitter, document stream output) and the JSON bridge.
 
 ## Project suite
 

@@ -1,6 +1,6 @@
 # API reference
 
-Use `YAML` for the document tree, typed lookups, builders, and serialization. The optional `YAML.JSON` unit converts between YAML and JSON. For event processing, use `YAML.Parser` and `YAML.Emitter`. [Function signatures](https://github.com/ikelaiah/yaml-fp/blob/v1.1.4/src/YAML.pas) · [Node types and methods](https://github.com/ikelaiah/yaml-fp/blob/v1.1.4/src/YAML.Types.pas)
+Use `YAML` for the document tree, typed lookups, builders, and serialization. The optional `YAML.JSON` unit converts between YAML and JSON. For event processing, use `YAML.Parser` and `YAML.Emitter`. [Function signatures](https://github.com/ikelaiah/yaml-fp/blob/v1.1.5/src/YAML.pas) · [Node types and methods](https://github.com/ikelaiah/yaml-fp/blob/v1.1.5/src/YAML.Types.pas)
 
 ## Input
 
