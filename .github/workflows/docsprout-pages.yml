@@ -13,8 +13,41 @@ concurrency:
 
 jobs:
   documentation:
+    if: github.ref_type == 'tag'
     permissions:
       contents: read
       pages: write
       id-token: write
-    uses: ikelaiah/docsprout/.github/workflows/publish-docs.yml@v1.21.3
+    uses: ikelaiah/docsprout/.github/workflows/publish-docs.yml@v1.22.0
+
+  # Rebuild existing releases with the current generator between library tags.
+  rebuild:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check out the published documentation snapshot
+        run: |
+          tag=$(jq -er '.current as $v | .versions[] | select(.release == $v) | .source_ref' docs/versions.json)
+          git checkout --detach "refs/tags/$tag"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -m pip install "git+https://github.com/ikelaiah/docsprout.git@v1.22.0"
+      - run: docsprout check
+      - run: docsprout check-release
+      - run: docsprout build-all --output build/docs-site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/docs-site
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -39,10 +39,10 @@ After changing code, run both project build modes. Use conformance for event and
 
 ## Build the documentation
 
-Install [DocSprout 1.21.3](https://github.com/ikelaiah/docsprout/releases/tag/v1.21.3), formerly DocKit, with Python 3.10 or later. Run these commands from the repository root.
+Install [DocSprout 1.22.0](https://github.com/ikelaiah/docsprout/releases/tag/v1.22.0), formerly DocKit, with Python 3.10 or later. Run these commands from the repository root.
 
 ```sh
-python -m pip install "https://github.com/ikelaiah/docsprout/archive/refs/tags/v1.21.3.zip"
+python -m pip install "https://github.com/ikelaiah/docsprout/archive/refs/tags/v1.22.0.zip"
 docsprout audit --strict
 docsprout build
 ```
